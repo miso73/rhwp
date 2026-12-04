@@ -2,6 +2,7 @@ import { installIosCursorPad } from '@/view/ios-cursor-pad';
 import { installIosFontOffline } from '@/view/ios-font-offline';
 import { installUserFonts, pickFontFiles } from '@/view/user-fonts';
 import { installMacros } from '@/macro/macro-ui';
+import { installIosClipboardKeys } from '@/engine/ios-clipboard-keys';
 import { installReferencePane, refitEditorBody } from '@/view/reference-pane';
 import { showToast as showMacroToast } from '@/ui/toast';
 import { installIosViewportFit } from '@/view/ios-viewport';
@@ -1343,6 +1344,11 @@ function setupZoomControls(): void {
         return null;
       }
     },
+  });
+  // iPad 하드웨어 키보드의 Ctrl+C/X/V(사파리는 ⌘ 조합에만 복사·붙이기를 일으킨다).
+  installIosClipboardKeys({
+    getInputHandler: () => inputHandler,
+    toast: (text, ms) => showMacroToast({ message: text, durationMs: ms ?? 2500 }),
   });
   installMacros({
     applyCharFormat: (props) => eventBus.emit('format-char', props),

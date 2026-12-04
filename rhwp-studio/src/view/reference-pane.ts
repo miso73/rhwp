@@ -8,6 +8,7 @@
  *  - 가운데 손잡이를 끌어 폭을 바꾼다.
  */
 import { WasmBridge } from '@/core/wasm-bridge';
+import { rememberAppCopy } from '@/engine/ios-clipboard-keys';
 
 export interface RefDoc {
   bytes: Uint8Array;
@@ -474,6 +475,7 @@ async function copySelection(): Promise<void> {
     return;
   }
   lastCopied = text;
+    rememberAppCopy(text);
   try { await navigator.clipboard?.writeText(text); } catch { /* 앱 안 붙이기용으로는 남아 있다 */ }
   host?.toast(`복사했습니다(${text.length}자). 편집 화면에서 붙이기(⌘V/Ctrl+V) 하세요.`, 2500);
 }
@@ -500,6 +502,7 @@ function installClipboard(): void {
     if (!text) return;
     e.stopImmediatePropagation();
     lastCopied = text;
+    rememberAppCopy(text);
     // 기본 동작(복사)은 그대로 둔다 — 아래 copy 처리에서 글을 담는다.
     try { void navigator.clipboard?.writeText(text); } catch { /* 무시 */ }
   }, true);
@@ -510,6 +513,7 @@ function installClipboard(): void {
     e.stopImmediatePropagation();
     e.clipboardData?.setData('text/plain', text);
     lastCopied = text;
+    rememberAppCopy(text);
   };
   window.addEventListener('copy', onCopy, true);
   // 붙이기에 시스템 클립보드 글이 비어 오면(권한 등) 참고 창에서 복사한 글을 넣는다.
