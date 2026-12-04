@@ -27,6 +27,8 @@ export interface ReferenceHost {
   setZoom(zoom: number, mode?: 'none' | 'fitWidth' | 'fitPage'): void;
   /** 편집 문서 첫 쪽의 본문 상자(px, 100% 기준). */
   getBody(): { pageWidth: number; left: number; right: number } | null;
+  /** 편집 문서의 캐럿 자리에 글을 넣는다(붙이기와 같은 경로·되돌리기 가능). */
+  insertText(text: string): void;
 }
 
 const WIDTH_KEY = 'rhwp-ref-pane-width';
@@ -49,6 +51,13 @@ let bodyFit = localStorage.getItem(BODYFIT_KEY) !== 'off';
 let savedZoom: { zoom: number; mode: 'none' | 'fitWidth' | 'fitPage' } | null = null;
 let bodyFitBtn: HTMLButtonElement | null = null;
 let alignTimer: ReturnType<typeof setTimeout> | null = null;
+/** 본문 맞춤으로 정한 배율·가로 위치. 그 밖의 가로 이동은 되돌린다. */
+let fitZoom = 0;
+let fitScrollLeft: number | null = null;
+let guardInstalled = false;
+/** 참고 창에서 마지막으로 고른 글 / 복사한 글 */
+let paneSelection = '';
+let lastCopied = '';
 
 function css(): void {
   if (document.getElementById('rhwp-ref-style')) return;
@@ -135,13 +144,15 @@ function buildPane(): void {
     if (bodyFit) applyBodyFit(); else restoreZoom();
   });
   const open = btn('열기', '다른 참고 문서 열기', () => pickReferenceFile());
+  const copyBtn = btn('복사', '고른 글 복사', () => { void copySelection(); });
+  const insertBtn = btn('넣기', '고른 글을 편집 문서 캐럿 자리에 넣기', () => insertSelection());
   const close = btn('✕', '참고 창 닫기', () => { void closeReference(); });
   const sync = () => {
     pageBtn.classList.toggle('on', mode === 'page');
     textBtn.classList.toggle('on', mode === 'text');
   };
   sync();
-  head.append(titleEl, bodyFitBtn, pageBtn, textBtn, minus, plus, swap, open, close);
+  head.append(titleEl, bodyFitBtn, pageBtn, textBtn, minus, plus, copyBtn, insertBtn, swap, open, close);
   syncBodyFitBtn();
   body = document.createElement('div');
   body.className = 'rp-body';
@@ -205,8 +216,12 @@ function applyBodyFit(): void {
   const body = host.getBody();
   if (!sc || !body || body.right - body.left <= 0) return;
   const bodyW = body.right - body.left;
-  const pad = 10;
+  // 캐럿을 화면 안에 두는 여유(20px)보다 넓게 둬 줄 끝에서 화면이 옆으로 밀리지 않게 한다.
+  const pad = 26;
   const zoom = Math.max(0.3, Math.min(4, (sc.clientWidth - pad * 2) / bodyW));
+  fitZoom = zoom;
+  fitScrollLeft = null;
+  installScrollGuard(sc);
   document.documentElement.classList.add('rhwp-body-fit');
   const cur = host.getZoom();
   if (!cur || Math.abs(cur.zoom - zoom) > 0.005) host.setZoom(zoom, 'none');
@@ -219,12 +234,40 @@ function applyBodyFit(): void {
     if ((!canvas || Math.abs(w - expectW) > 3) && tries++ < 20) { setTimeout(align, 60); return; }
     if (!canvas) return;
     const pageLeft = canvas.getBoundingClientRect().left - sc.getBoundingClientRect().left + sc.scrollLeft;
-    sc.scrollLeft = Math.max(0, Math.round(pageLeft + body.left * zoom - pad));
+    fitScrollLeft = Math.max(0, Math.round(pageLeft + body.left * zoom - pad));
+    sc.scrollLeft = fitScrollLeft;
   };
   requestAnimationFrame(() => requestAnimationFrame(align));
 }
 
+/**
+ * 본문 맞춤 중 가로 위치를 지킨다. 손가락으로는 옆으로 못 밀게 막아 두었지만, iPad 사파리는
+ * 입력칸에 초점이 갈 때나 키보드가 오르내릴 때 스크롤을 스스로 옮긴다(실기기 fix12: 화면을
+ * 터치하자 본문이 오른쪽으로 쏠린 채 돌아오지 않음). 그런 가로 이동은 그 자리에서 되돌린다.
+ * 사용자가 배율을 바꾸면 본문 맞춤을 그만둔다.
+ */
+function installScrollGuard(sc: HTMLElement): void {
+  if (guardInstalled) return;
+  guardInstalled = true;
+  const fix = () => {
+    if (!current || !bodyFit || fitScrollLeft === null) return;
+    if (!document.documentElement.classList.contains('rhwp-body-fit')) return;
+    const z = host?.getZoom()?.zoom ?? fitZoom;
+    if (Math.abs(z - fitZoom) > 0.005) {
+      // 사용자가 배율을 바꿈 — 맞춤을 풀고 손대지 않는다.
+      document.documentElement.classList.remove('rhwp-body-fit');
+      fitScrollLeft = null;
+      return;
+    }
+    if (Math.abs(sc.scrollLeft - fitScrollLeft) > 1) sc.scrollLeft = fitScrollLeft;
+  };
+  sc.addEventListener('scroll', fix, { passive: true });
+  window.visualViewport?.addEventListener('resize', () => requestAnimationFrame(fix));
+  document.addEventListener('focusin', () => requestAnimationFrame(fix));
+}
+
 function restoreZoom(): void {
+  fitScrollLeft = null;
   document.documentElement.classList.remove('rhwp-body-fit');
   if (savedZoom && host) host.setZoom(savedZoom.zoom, savedZoom.mode);
 }
@@ -384,12 +427,77 @@ export function refitEditorBody(): void {
   if (current) scheduleBodyFit(300);
 }
 
+function selectionInPane(): string {
+  const sel = window.getSelection();
+  if (!pane || !sel || sel.isCollapsed || sel.rangeCount === 0) return '';
+  if (!pane.contains(sel.anchorNode) || !pane.contains(sel.focusNode)) return '';
+  return sel.toString();
+}
+
+async function copySelection(): Promise<void> {
+  const text = selectionInPane() || paneSelection;
+  if (!text) {
+    host?.toast(mode === 'page' ? "'글' 보기에서 글을 길게 눌러 고른 뒤 복사하세요." : '복사할 글을 먼저 고르세요.', 3500);
+    return;
+  }
+  lastCopied = text;
+  try { await navigator.clipboard?.writeText(text); } catch { /* 앱 안 붙이기용으로는 남아 있다 */ }
+  host?.toast(`복사했습니다(${text.length}자). 편집 화면에서 붙이기(⌘V/Ctrl+V) 하세요.`, 2500);
+}
+
+function insertSelection(): void {
+  const text = selectionInPane() || paneSelection || lastCopied;
+  if (!text) {
+    host?.toast(mode === 'page' ? "'글' 보기에서 넣을 글을 길게 눌러 고르세요." : '넣을 글을 먼저 고르세요.', 3500);
+    return;
+  }
+  host?.insertText(text);
+}
+
+/** 참고 창의 글을 단축키·메뉴로 복사하고 편집 창에 붙일 수 있게 한다. */
+function installClipboard(): void {
+  document.addEventListener('selectionchange', () => {
+    const t = selectionInPane();
+    if (t) paneSelection = t;
+  });
+  // Ctrl/⌘+C: 참고 창에 고른 글이 있으면 편집기의 복사 명령 대신 그 글을 복사한다.
+  window.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.code !== 'KeyC') return;
+    const text = selectionInPane();
+    if (!text) return;
+    e.stopImmediatePropagation();
+    lastCopied = text;
+    // 기본 동작(복사)은 그대로 둔다 — 아래 copy 처리에서 글을 담는다.
+    try { void navigator.clipboard?.writeText(text); } catch { /* 무시 */ }
+  }, true);
+  const onCopy = (e: ClipboardEvent) => {
+    const text = selectionInPane();
+    if (!text) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    e.clipboardData?.setData('text/plain', text);
+    lastCopied = text;
+  };
+  window.addEventListener('copy', onCopy, true);
+  // 붙이기에 시스템 클립보드 글이 비어 오면(권한 등) 참고 창에서 복사한 글을 넣는다.
+  window.addEventListener('paste', (e) => {
+    if (!lastCopied) return;
+    const t = e.clipboardData?.getData('text/plain') ?? '';
+    const html = e.clipboardData?.getData('text/html') ?? '';
+    if (t || html || (e.clipboardData?.files?.length ?? 0) > 0) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    host?.insertText(lastCopied);
+  }, true);
+}
+
 export function isReferenceOpen(): boolean {
   return !!current;
 }
 
 export function installReferencePane(h: ReferenceHost): void {
   host = h;
+  installClipboard();
   const dropdown = document.querySelector('.menu-item[data-menu="file"] .menu-dropdown');
   if (dropdown && !dropdown.querySelector('#rhwp-ref-open-item')) {
     const item = document.createElement('div');

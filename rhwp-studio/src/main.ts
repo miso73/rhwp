@@ -1301,6 +1301,16 @@ function setupZoomControls(): void {
       return vm ? { zoom: vm.getZoom(), mode: vm.getZoomFitMode() } : null;
     },
     setZoom: (zoom, mode = 'none') => { canvasView?.getViewportManager().setZoom(zoom, undefined, mode); },
+    insertText: (text) => {
+      const ih = inputHandler as any;
+      if (!ih || !text) return;
+      ih.focusTextarea?.();
+      const clipboardData = {
+        getData: (type: string) => (type === 'text/plain' ? text : ''),
+        types: ['text/plain'], items: [], files: [],
+      };
+      ih.onPaste({ preventDefault() {}, stopPropagation() {}, clipboardData } as unknown as ClipboardEvent);
+    },
     getBody: () => {
       if (wasm.pageCount === 0) return null;
       try {
