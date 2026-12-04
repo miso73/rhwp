@@ -2,6 +2,7 @@ import { installIosCursorPad } from '@/view/ios-cursor-pad';
 import { installIosFontOffline } from '@/view/ios-font-offline';
 import { installUserFonts, pickFontFiles } from '@/view/user-fonts';
 import { installMacros } from '@/macro/macro-ui';
+import { installReferencePane } from '@/view/reference-pane';
 import { showToast as showMacroToast } from '@/ui/toast';
 import { installIosViewportFit } from '@/view/ios-viewport';
 import { DocumentOpenSession } from './core/document-open-session';
@@ -1268,6 +1269,34 @@ function setupZoomControls(): void {
       dropdown.appendChild(item);
     }
   }
+  // [#9804 후속] 두 문서 나란히 — 오른쪽 참고 창.
+  installReferencePane({
+    takeMainDocument: () => {
+      if (wasm.pageCount === 0) return null;
+      const fileName = wasm.fileName || '문서.hwp';
+      try {
+        const bytes = /\.hwpx$/i.test(fileName) ? wasm.exportHwpx() : wasm.exportHwp();
+        return { bytes, fileName, edited: documentState.isDirty() };
+      } catch (e) {
+        console.warn('[reference] 편집 문서 내보내기 실패', e);
+        return null;
+      }
+    },
+    openInEditor: (doc) => new Promise<boolean>((resolve) => {
+      const requestId = `ref-${Date.now()}`;
+      const off = eventBus.on('open-document-bytes:done', (payload) => {
+        const r = payload as { requestId?: string; ok?: boolean };
+        if (r.requestId !== requestId) return;
+        (off as unknown as (() => void) | undefined)?.();
+        if (r.ok && doc.edited) documentState.markDirty('reference-swap');
+        resolve(!!r.ok);
+      });
+      eventBus.emit('open-document-bytes', {
+        bytes: doc.bytes, fileName: doc.fileName, fileHandle: null, skipUnsavedGuard: true, requestId,
+      });
+    }),
+    toast: (text, ms) => showMacroToast({ message: text, durationMs: ms ?? 3000 }),
+  });
   installMacros({
     applyCharFormat: (props) => eventBus.emit('format-char', props),
     replaceAll: (items) => {
