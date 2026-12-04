@@ -185,6 +185,18 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 20 * 1024 * 1024,
         runtimeCaching: [
           {
+            // [#9804 후속] 눈누(projectnoonnu) 등 jsDelivr CDN 글꼴 — 함초롬바탕·함초롬돋움 등.
+            // 다른 도메인이라 precache 되지 않아 오프라인에서 고딕으로 바뀌었다. 한 번 받은 글꼴을 저장한다.
+            urlPattern: ({ url }) =>
+              url.hostname === 'cdn.jsdelivr.net' && /\.(woff2?|ttf|otf)$/i.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'cdn-font-cache',
+              cacheableResponse: { statuses: [0, 200] },
+              expiration: { maxEntries: 200, maxAgeSeconds: 365 * 24 * 60 * 60 },
+            },
+          },
+          {
             urlPattern: /\.wasm$/,
             handler: 'CacheFirst',
             options: {

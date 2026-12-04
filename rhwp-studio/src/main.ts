@@ -1,4 +1,5 @@
 import { installIosCursorPad } from '@/view/ios-cursor-pad';
+import { installIosFontOffline } from '@/view/ios-font-offline';
 import { installIosViewportFit } from '@/view/ios-viewport';
 import { DocumentOpenSession } from './core/document-open-session';
 import { setLinkHostHandler } from './core/link-navigation';
@@ -1233,6 +1234,8 @@ function setupZoomControls(): void {
     if (!ih?.onKeyDown) return;
     ih.onKeyDown(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }));
   });
+  // [#9804 후속] iPad 오프라인 글꼴 — CDN 글꼴(함초롬바탕 등)을 미리 받아 두고, 도구 메뉴에 '모두 받기'.
+  installIosFontOffline();
   // [#9804 후속] iPad 가상 키보드가 덮지 않는 높이로 맞추고, 바뀌면 캐럿을 화면 안으로.
   installIosViewportFit(() => {
     const ih = inputHandler as any;
