@@ -706,8 +706,22 @@ function hitTestAfterPageScroll(
  *
  * 새 단축키 추가 시: shortcut-map.ts의 defaultShortcuts 테이블에 등록
  */
+/** [#9804] 글자 입력도, 단독 수정자 키도 아닌 키(이동·편집·단축키)인가. */
+const IOS_SESSION_NEUTRAL_KEYS = new Set([
+  'Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn', 'FnLock', 'Process', 'Unidentified', 'Dead',
+]);
+function endsIosInputSession(e: KeyboardEvent): boolean {
+  if (e.isComposing || e.keyCode === 229) return false;
+  if (IOS_SESSION_NEUTRAL_KEYS.has(e.key)) return false;
+  if (e.ctrlKey || e.metaKey || e.altKey) return true;
+  return e.key.length !== 1; // 'a', '가', ' ' 같은 글자는 세션을 잇는다
+}
+
 export function onKeyDown(this: any, e: KeyboardEvent): void {
   if (!this.active) return;
+  // [#9804] iOS 폴백: 이동 키·Enter·Backspace·Delete·Tab·단축키는 캐럿이나 문서를
+  // 입력 세션 밖에서 바꾼다. 처리 전에 세션을 끝내야 다음 글자가 새 캐럿 위치에 들어간다.
+  if (this._isIOS && !this._iosSoftNav && endsIosInputSession(e)) this.resetIosInputSession?.();
   if (['Delete', 'Backspace', 'Enter', 'Tab'].includes(e.key)
     && !(e.key === 'Tab' && this.isFormMode?.())
     && this.cursor.hasSelection()

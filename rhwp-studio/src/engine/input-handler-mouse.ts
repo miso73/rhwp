@@ -297,6 +297,9 @@ function promoteCellSelectionDragCandidate(this: any, e: MouseEvent): boolean {
 }
 
 export function onClick(this: any, e: MouseEvent): void {
+  // [#9804] iOS 폴백: 트랙패드 클릭·손가락/펜슬 탭(호환 mousedown)으로 캐럿을 옮기면
+  // 진행 중인 입력 세션을 끝낸다. 그대로 두면 다음 글자가 예전 앵커 위치에 들어간다.
+  this.resetIosInputSession?.();
   rememberHyperlinkClick(this, e);
   if ((this.wasm?.pageCount ?? 0) <= 0) {
     return;

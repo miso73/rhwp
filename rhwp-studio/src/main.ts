@@ -1,3 +1,5 @@
+import { installIosCursorPad } from '@/view/ios-cursor-pad';
+import { installIosViewportFit } from '@/view/ios-viewport';
 import { DocumentOpenSession } from './core/document-open-session';
 import { setLinkHostHandler } from './core/link-navigation';
 import { RecoveryCipher, sameRecoveryDraft } from './recovery/recovery-crypto';
@@ -1223,6 +1225,20 @@ function setupZoomControls(): void {
   });
 
   // 폭 맞춤·쪽 맞춤은 메뉴/단축키와 같은 커맨드를 탄다 — 계산과 저장 자리가 하나여야 한다.
+  // [#9804 후속] 예전 판의 '본문 폭 맞춤' 기억은 지운다(기능 삭제).
+  try { localStorage.removeItem('rhwp-zoom-fit-body'); } catch { /* 무시 */ }
+  // [#9804 후속] iPad 커서 패드 — 키보드 위 ◀▲▼▶·끌기로 커서를 정확히 옮긴다.
+  installIosCursorPad((key) => {
+    const ih = inputHandler as any;
+    if (!ih?.onKeyDown) return;
+    ih.onKeyDown(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }));
+  });
+  // [#9804 후속] iPad 가상 키보드가 덮지 않는 높이로 맞추고, 바뀌면 캐럿을 화면 안으로.
+  installIosViewportFit(() => {
+    const ih = inputHandler as any;
+    const ta = ih?.textarea as HTMLElement | undefined;
+    if (ih && ta && document.activeElement === ta) ih.updateCaret?.();
+  });
   document.getElementById('sb-zoom-fit-width')!.addEventListener('click', () => {
     dispatcher.dispatch('view:zoom-fit-width');
   });

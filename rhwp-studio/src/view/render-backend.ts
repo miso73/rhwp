@@ -155,6 +155,15 @@ export function persistRenderProfile(value: LayerRenderProfile): void {
   writeStorage(RENDER_PROFILE_STORAGE_KEY, value);
 }
 
+const IOS_MAX_RENDER_SCALE = 3;
+function isIOSDocument(): boolean {
+  try {
+    return typeof document !== 'undefined' && document.documentElement.classList.contains('rhwp-ios');
+  } catch {
+    return false;
+  }
+}
+
 export function clampRenderScale(pageInfo: PageInfo, requestedScale: number): number {
   // Rust Canvas2D 경로의 normalize_canvas_scale()도 같은 하한을 적용한다.
   // Studio가 더 작은 값을 DPR 계산에 쓰면, 렌더러가 0.25로 올린 bitmap을
@@ -164,6 +173,11 @@ export function clampRenderScale(pageInfo: PageInfo, requestedScale: number): nu
     Number.isFinite(requestedScale) && requestedScale > 0 ? requestedScale : 1,
   );
   const maxPixels = 67_108_864;
+  // [#9804 후속] iOS/WebKit 은 탭 전체 캔버스 메모리가 작아, 고배율(본문 폭 맞춤 205% 등)에서
+  // 쪽 캔버스가 버려졌다 다시 그려지며 화면이 깜빡인다. iOS 에서는 화면 배율×DPR 을 3 이하로 묶는다.
+  if (isIOSDocument() && scale > IOS_MAX_RENDER_SCALE) {
+    return Math.max(1, IOS_MAX_RENDER_SCALE);
+  }
   const pixels = pageInfo.width * scale * pageInfo.height * scale;
   if (pixels <= maxPixels) return scale;
   return Math.max(1, Math.sqrt(maxPixels / (pageInfo.width * pageInfo.height)));

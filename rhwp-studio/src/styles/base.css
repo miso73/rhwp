@@ -242,6 +242,13 @@ body {
   height: 100vh;
 }
 
+/* [#9804 후속] iPadOS 26+ 홈 화면 앱 상단 '스크롤 가장자리 흐림' 아래로 메뉴 막대를 내린다
+   (public/ios-init.js). 사파리 탭에서는 주소 막대가 위를 차지하므로 띠를 두지 않는다. */
+html.rhwp-ios.rhwp-standalone #studio-root {
+  padding-top: calc(env(safe-area-inset-top, 0px) + var(--rhwp-ios-top-gap, 30px));
+  background: var(--color-bg-light);
+}
+
 #studio-header {
   display: flex;
   flex-direction: column;
@@ -258,4 +265,87 @@ body {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* [#9804 후속] iPad 사파리는 100vh 가 주소·도구 막대에 가려지는 높이까지 포함해, 아래쪽
+   상태 막대와 편집 화면 끝이 화면 밖으로 밀려난다. 실제로 보이는 높이(dvh)를 쓴다. */
+@supports (height: 100dvh) {
+  body,
+  #studio-root {
+    height: 100dvh;
+  }
+}
+
+/* [#9804 후속] iPad: 가상 키보드가 덮지 않는 실제 보이는 높이로 앱을 맞춘다(src/view/ios-viewport.ts). */
+html.rhwp-ios body,
+html.rhwp-ios #studio-root {
+  height: var(--rhwp-vvh, 100dvh);
+}
+
+/* [#9804 후속] iPad 가상 키보드가 올라와 있는 동안 큰 아이콘 도구 상자를 숨긴다(ios-viewport.ts). */
+html.rhwp-ios.rhwp-kbd #icon-toolbar {
+  display: none !important;
+}
+
+/* [#9804 후속] iPad 가상 키보드가 올라와 있는 동안: 아래 상태 막대를 숨기고, 그 아래쪽에
+   커서 패드 자리(54px)를 따로 비워 둔다. 패드가 문서 글줄을 덮지 않는다(실기기 fix7 에서 덮었음). */
+html.rhwp-ios.rhwp-kbd #status-bar {
+  display: none !important;
+}
+html.rhwp-ios.rhwp-kbd body,
+html.rhwp-ios.rhwp-kbd #studio-root {
+  height: calc(var(--rhwp-vvh, 100dvh) - 54px);
+}
+/* 키보드가 올라와 있으면 문서 캐럿을 굵고 파랗게, 깜박이지 않게 그려 어디 있는지 늘 보이게 한다. */
+html.rhwp-ios.rhwp-kbd #scroll-container .caret {
+  width: 3px !important;
+  margin-left: -1px;
+  background: #1463ff !important;
+  opacity: 1 !important;
+}
+
+/* [#9804 후속] iPad 커서 패드 — 가상 키보드가 올라와 있을 때만, 키보드 바로 위 비워 둔 띠에 둔다(ios-cursor-pad.ts). */
+#rhwp-cursor-pad {
+  display: none;
+}
+html.rhwp-ios.rhwp-kbd #rhwp-cursor-pad {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: calc(var(--rhwp-vvh, 100dvh) - 54px);
+  height: 54px;
+  box-sizing: border-box;
+  z-index: 10000;
+  gap: 8px;
+  padding: 6px 8px;
+  background: rgba(40, 40, 46, 0.96);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+#rhwp-cursor-pad .rcp-btn {
+  min-width: 44px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font: 600 17px/1 system-ui, -apple-system, sans-serif;
+  touch-action: none;
+}
+#rhwp-cursor-pad .rcp-drag {
+  min-width: 220px;
+  font-size: 13px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.24);
+}
+#rhwp-cursor-pad .rcp-active {
+  background: rgba(10, 132, 255, 0.85);
 }

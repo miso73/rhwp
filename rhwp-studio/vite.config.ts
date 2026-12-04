@@ -157,8 +157,8 @@ export default defineConfig({
         theme_color: '#2b6cb0',
         background_color: '#ffffff',
         display: 'standalone',
-        start_url: '/rhwp/',
-        scope: '/rhwp/',
+        start_url: './',
+        scope: './',
         file_handlers: [
           {
             action: '/rhwp/',

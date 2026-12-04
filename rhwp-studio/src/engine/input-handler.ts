@@ -1,3 +1,4 @@
+import { IosCaretTrackpad } from './ios-caret-trackpad';
 import { executeFormButton, applyFormActionPlan } from './input-handler-form-action';
 import { assertFormActionsEnabled } from '../core/form-action-policy.ts';
 import type { FormActionPlan } from '../../../rhwp-shared/forms/action-runtime';
@@ -571,6 +572,13 @@ export class InputHandler {
   private _iosBeforePageIndex: number | undefined = undefined;
   private _iosLength = 0;
   private _iosPrevText = '';
+  /** [#9804] 새 세션이 시작될 때 contentEditable 에 이미 있던 텍스트. 새 입력은 이 텍스트에 끼워진 부분이다. */
+  _iosBaseText = '';
+  /** [#9804] 스페이스바 트랙패드 이동을 화살표 키로 옮기는 동안 true — 이때는 입력칸을 다시 만들지 않는다. */
+  _iosSoftNav = false;
+  private _iosTrackpad: IosCaretTrackpad | null = null;
+  /** [#9804] 마지막 iOS 입력 직후의 캐럿 키. 다음 input 에서 달라졌으면 캐럿이 옮겨진 것이다. */
+  private _iosExpectedCaretKey: string | null = null;
   private _iosInputTimer: any = null;
   private _iosRequiresFullRefresh = false;
   private _isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
@@ -633,12 +641,43 @@ export class InputHandler {
       div.setAttribute('inputmode', 'text');
       div.setAttribute('aria-label', '문서 편집 입력');
       inputHost.appendChild(div);
-      // textarea 인터페이스 호환을 위한 프록시
-      Object.defineProperty(div, 'value', {
-        get() { return div.textContent || ''; },
-        set(v: string) { div.textContent = v; },
-      });
+      // textarea 인터페이스 호환을 위한 .value 프록시 + [#9804 후속] 스페이스바 트랙패드 대응.
+      // 값 읽기는 센티널을 뺀 사용자 입력만, '' 쓰기는 센티널 재배치(ios-caret-trackpad.ts).
       this.textarea = div as unknown as HTMLTextAreaElement;
+      this._iosTrackpad = new IosCaretTrackpad(div, {
+        isComposing: () => this.isComposing,
+        getBodyCaret: () => {
+          if (this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return null;
+          const pos = this.cursor.getPosition();
+          if (pos.parentParaIndex !== undefined || (pos.cellPath?.length ?? 0) > 0) return null;
+          return { sec: pos.sectionIndex, para: pos.paragraphIndex, offset: pos.charOffset };
+        },
+        paragraphCount: (sec) => this.wasm.getParagraphCount(sec),
+        paragraphText: (sec, para) => this.wasm.getTextRange(sec, para, 0, this.wasm.getParagraphLength(sec, para)),
+        moveCaretTo: (sec, para, offset) => this.moveCaretByIosTrackpad(sec, para, offset),
+        onMirrored: (content) => {
+          // 거울을 새로 깔면 입력 세션도 새로 시작한다(기준 텍스트 = 거울 내용).
+          this._iosBaseText = content;
+          this._iosAnchor = null;
+          this._iosLength = 0;
+          this._iosExpectedCaretKey = null;
+        },
+        getZoom: () => this.viewportManager?.getZoom?.() ?? 1,
+        getBodyWidth: () => {
+          try {
+            const page = this.cursor.getRect()?.pageIndex ?? 0;
+            const pi = this.wasm.getPageInfo(page);
+            return pi.width - pi.marginLeft - pi.marginRight;
+          } catch {
+            return null;
+          }
+        },
+        getCaretClientRect: () => {
+          const el = this.container.querySelector('.caret') as HTMLElement | null;
+          const r = el?.getBoundingClientRect();
+          return r && r.height > 0 ? r : null;
+        },
+      });
     } else {
       this.textarea = document.createElement('textarea');
       this.textarea.style.cssText =
@@ -2082,11 +2121,13 @@ export class InputHandler {
 
   /** 잘라내기 이벤트 처리 */
   private onCut(e: ClipboardEvent): void {
+    this.resetIosInputSession(); // [#9804]
     _keyboard.onCut.call(this, e);
   }
 
   /** 붙여넣기 이벤트 처리 */
   private onPaste(e: ClipboardEvent): void {
+    this.resetIosInputSession(); // [#9804]
     _keyboard.onPaste.call(this, e);
   }
 
@@ -3539,6 +3580,47 @@ export class InputHandler {
     this.rawTextMutationEffects.add(_text.deleteTextAt.call(this, pos, count));
   }
 
+  /**
+   * [#9804 후속] 스페이스바 트랙패드로 옮겨진 자리로 문서 캐럿을 옮긴다.
+   * 입력칸(거울)은 건드리지 않고 입력 세션만 끝낸다 — 지금 입력칸 내용이 다음 세션의 기준 텍스트.
+   */
+  private moveCaretByIosTrackpad(sec: number, para: number, offset: number): void {
+    if (!this.active) return;
+    this._iosBaseText = this.textarea.value;
+    this._iosAnchor = null;
+    this._iosLength = 0;
+    this._iosExpectedCaretKey = null;
+    this.moveCursorTo({ sectionIndex: sec, paragraphIndex: para, charOffset: offset });
+  }
+
+  /**
+   * [#9804] iOS 폴백 입력 세션을 끝낸다.
+   *
+   * iOS 폴백은 첫 input 에서 `_iosAnchor` 를 정박하고 이후 input 마다 앵커부터
+   * `_iosLength` 글자를 contentEditable 전체 값으로 교체한다. 클릭·탭, 이동 키,
+   * Enter/Backspace/Delete, 단축키, 붙여넣기처럼 입력이 아닌 수단으로 캐럿이나
+   * 문서가 바뀌면 이 세션을 끝내야 다음 글자가 새 캐럿 위치에 들어간다.
+   * 끝내지 않으면 다음 글자가 예전 앵커 위치의 글자를 덮어쓴다.
+   */
+  resetIosInputSession(): void {
+    if (!this._isIOS) return;
+    if (this._iosInputTimer) {
+      clearTimeout(this._iosInputTimer);
+      this._iosInputTimer = null;
+    }
+    this._iosAnchor = null;
+    this._iosBeforePageIndex = undefined;
+    this._iosLength = 0;
+    this._iosPrevText = '';
+    this._iosBaseText = '';
+    this._iosExpectedCaretKey = null;
+    this._iosRequiresFullRefresh = false;
+    // iOS 입력칸은 값 '' 대입 시 문서 문단 거울을 다시 깐다(ios-caret-trackpad.ts).
+    // 지금 처리 중인 키·클릭이 캐럿을 옮긴 뒤에도 한 번 더 깐다.
+    this.textarea.value = '';
+    this._iosTrackpad?.scheduleMirror();
+  }
+
   /** textarea에 포커스를 설정한다 (iOS 호환) */
   private focusTextarea(): void {
     if (document.querySelector('.modal-overlay')) return;
@@ -4634,6 +4716,8 @@ export class InputHandler {
     this._iosComposing = false;
     this._iosLength = 0;
     this._iosPrevText = '';
+    this._iosBaseText = '';
+    this._iosExpectedCaretKey = null;
     this._iosRequiresFullRefresh = false;
     this.textarea.value = '';
     this.caret.hide();
@@ -4644,6 +4728,8 @@ export class InputHandler {
   }
 
   dispose(): void {
+    this._iosTrackpad?.dispose(); // [#9804 후속]
+    this._iosTrackpad = null;
     this.cancelPendingObjectCut?.();
     this.cancelPendingObjectCut = null;
     this.flushDeferredPaginationIfNeeded('before-dispose', false);
@@ -4692,6 +4778,8 @@ export class InputHandler {
     this._iosComposing = false;
     this._iosLength = 0;
     this._iosPrevText = '';
+    this._iosBaseText = '';
+    this._iosExpectedCaretKey = null;
     this._iosRequiresFullRefresh = false;
     document.removeEventListener('keydown', this.onF11InterceptBound, true);
     this.container.removeEventListener('mousedown', this.onClickBound);

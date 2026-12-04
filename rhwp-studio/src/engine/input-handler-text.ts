@@ -1,6 +1,7 @@
 /** input-handler text methods — extracted from InputHandler class */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { smartQuotesEnabled, smartenQuotes } from './smart-quotes';
 import { normalizeTextNewlines } from '../core/text-newlines';
 import {
   InsertTextCommand,
@@ -36,6 +37,34 @@ import type { NavigationKeyInput } from './navigation-keymap';
  */
 function charCount(s: string): number {
   return [...s].length;
+}
+
+/**
+ * [#9804] contentEditable 값이 기준 텍스트에 한 군데 끼워 넣은 결과일 때 끼워진 부분을 돌려준다.
+ * 기준 텍스트의 글자가 지워졌으면 null.
+ */
+export function iosInsertedText(base: string, text: string): string | null {
+  if (text.length < base.length) return null;
+  let p = 0;
+  const maxP = base.length;
+  while (p < maxP && base.charCodeAt(p) === text.charCodeAt(p)) p++;
+  let sfx = 0;
+  const maxS = base.length - p;
+  while (sfx < maxS && base.charCodeAt(base.length - 1 - sfx) === text.charCodeAt(text.length - 1 - sfx)) sfx++;
+  if (p + sfx < base.length) return null;
+  return text.slice(p, text.length - sfx);
+}
+
+/** [#9804] iOS 폴백 세션이 기억하는 캐럿 위치 키 (본문·머리말/꼬리말·각주 공통). */
+function iosCaretKey(this: any): string {
+  const pos = this.cursor.getPosition();
+  if (this.cursor.isInHeaderFooter()) {
+    return JSON.stringify({ pos, hf: this.cursor.hfParaIdx, off: this.cursor.hfCharOffset });
+  }
+  if (this.cursor.isInFootnote()) {
+    return JSON.stringify({ pos, fn: this.cursor.fnInnerParaIdx, off: this.cursor.fnCharOffset });
+  }
+  return JSON.stringify(pos);
 }
 
 // Intl.Segmenter 가 없는 브라우저(Firefox 124 이하)에서는 모듈을 깨지 않고 code point 로 센다.
@@ -549,6 +578,25 @@ export function onCompositionEnd(this: any): void {
   }
 }
 
+/** [#9804 후속] pos 바로 앞 글자(문단 맨 앞이면 ''). 읽지 못하면 글자가 있다고 본다. */
+function charBeforePos(this: any, pos: DocumentPosition | null | undefined): string {
+  if (!pos || pos.charOffset <= 0) return '';
+  const t: string = getTextAt.call(this, { ...pos, charOffset: pos.charOffset - 1 }, 1);
+  return t ? ([...t][0] ?? '') : 'x';
+}
+
+/** [#9804 후속] 본문·표 안 입력의 곧은 따옴표를 둥근 따옴표로 바꾼다(머리말·꼬리말·각주는 그대로). */
+function applySmartQuotes(
+  this: any,
+  text: string,
+  insertPos: () => DocumentPosition | null | undefined,
+): string {
+  if (!text || (text.indexOf('"') < 0 && text.indexOf("'") < 0)) return text;
+  if (!smartQuotesEnabled()) return text;
+  if (this.cursor?.isInHeaderFooter?.() || this.cursor?.isInFootnote?.()) return text;
+  return smartenQuotes(text, charBeforePos.call(this, insertPos()));
+}
+
 export function getTextAt(this: any, pos: DocumentPosition, count: number): string {
   try {
     if ((pos.cellPath?.length ?? 0) > 0 && pos.parentParaIndex !== undefined) {
@@ -572,7 +620,7 @@ export function onInput(this: any, e?: InputEvent): void {
     return;
   }
 
-  const text = normalizeTextNewlines(this.textarea.value);
+  let text = normalizeTextNewlines(this.textarea.value);
   // const inputType = e?.inputType ?? 'unknown';
   // const inputData = e?.data ?? '';
   // const isComp = e?.isComposing ?? false;
@@ -685,6 +733,29 @@ export function onInput(this: any, e?: InputEvent): void {
   // 주의: afterEdit() 호출 시 document-changed 이벤트가 Canvas를 재렌더링하면서
   // div의 focus/textContent를 교란하므로, 렌더링은 디바운스하여 마지막에 한 번만 수행.
   if (this._isIOS && !this.isComposing) {
+    // [#9804] 안전망: 앞선 입력 뒤 캐럿이 입력 외 수단(도구 모음·메뉴 명령, 찾기,
+    // 스페이스바 트랙패드 등)으로 옮겨졌는데 세션이 끝나지 않았다면 여기서 새 세션을 연다.
+    // contentEditable 을 입력 도중 비우면 iOS IME 가 흐트러지므로, 그때까지의 내용을
+    // 기준 텍스트(_iosBaseText)로 남기고 그 뒤에 새로 끼워진 부분만 세션 텍스트로 쓴다.
+    if (this._iosAnchor && this._iosExpectedCaretKey !== null
+      && iosCaretKey.call(this) !== this._iosExpectedCaretKey) {
+      this._iosBaseText = this._iosPrevText ?? '';
+      this._iosAnchor = null;
+      this._iosLength = 0;
+      this._iosExpectedCaretKey = null;
+    }
+    const fullText = text;
+    if (this._iosBaseText) {
+      // 거울 끝의 보조 줄바꿈은 브라우저가 지우거나 덧붙이기도 하므로 비교에서 뺀다.
+      const trimEnd = (v: string) => (v.endsWith('\n') ? v.slice(0, -1) : v);
+      const inserted = iosInsertedText(trimEnd(normalizeTextNewlines(this._iosBaseText)), trimEnd(text));
+      if (inserted === null) {
+        // 기준 텍스트의 글자가 지워졌다 — 대응시킬 수 없으니 입력칸만 비우고 세션을 끝낸다.
+        this.resetIosInputSession?.();
+        return;
+      }
+      text = inserted;
+    }
     // 앵커 설정 (첫 입력 시)
     if (!this._iosAnchor) {
       this._iosRequiresFullRefresh = false;
@@ -702,6 +773,8 @@ export function onInput(this: any, e?: InputEvent): void {
       this.textarea.value = '';
       return;
     }
+    // [#9804 후속] 따옴표 자동 바꾸기 — 1:1 치환이라 세션 길이 계산은 그대로다.
+    text = applySmartQuotes.call(this, text, () => this._iosAnchor);
     this.resetRawTextMutationEffects();
 
     this.replaceTextAtRaw(this._iosAnchor, this._iosLength, text);
@@ -711,7 +784,8 @@ export function onInput(this: any, e?: InputEvent): void {
     this._iosRequiresFullRefresh = this._iosRequiresFullRefresh || boundaryHandled;
 
     // 커서 이동 (렌더링 없이 문서만 갱신)
-    const newOffset = this._iosAnchor.charOffset + (text?.length || 0);
+    // [#7489] 캐럿 오프셋은 char(scalar) 단위다.
+    const newOffset = this._iosAnchor.charOffset + charCount(text || '');
     if (this.cursor.isInHeaderFooter()) {
       this.cursor.setHfCursorPosition(this.cursor.hfParaIdx, newOffset);
     } else if (this.cursor.isInFootnote()) {
@@ -732,6 +806,9 @@ export function onInput(this: any, e?: InputEvent): void {
       beforePageIndex,
       afterPageIndex,
     }, requiresFullRefresh);
+    // [#9804] 다음 input 에서 캐럿이 입력 외 수단으로 옮겨졌는지 판별할 기준을 남긴다.
+    this._iosPrevText = fullText;
+    this._iosExpectedCaretKey = iosCaretKey.call(this);
     this.textarea.focus();
     return;
   }
@@ -748,6 +825,8 @@ export function onInput(this: any, e?: InputEvent): void {
   }
   this._lastComposedText = '';
   this.textarea.value = '';
+  // [#9804 후속] 따옴표 자동 바꾸기
+  text = applySmartQuotes.call(this, text, () => this.cursor.getPosition?.());
 
   // 머리말/꼬리말 편집 모드
   if (this.cursor.isInHeaderFooter()) {
