@@ -6,6 +6,7 @@ import type { CommandDispatcher } from '@/command/dispatcher';
 import { userSettings } from '@/core/user-settings';
 import type { FontSet } from '@/core/user-settings';
 import { getLocalFonts } from '@/core/local-fonts';
+import { getUserFontNames } from '@/view/user-fonts';
 
 import { t } from '../i18n/index.ts';
 type FontMenuCategory = 'all' | 'current' | 'document' | 'fontSets' | 'system';
@@ -15,7 +16,11 @@ interface FontMenuEntry {
   label: string;
 }
 
-const BASE_FONTS = ['함초롬바탕', '함초롬돋움', '맑은 고딕', '나눔고딕', '바탕', '돋움', '궁서'];
+const BUILTIN_BASE_FONTS = ['함초롬바탕', '함초롬돋움', '맑은 고딕', '나눔고딕', '바탕', '돋움', '궁서'];
+/** 기본 목록 + [#9804 후속] 이 기기에 등록한 내 글꼴(눈누 글꼴·사용자 글꼴 파일). */
+function baseFonts(): string[] {
+  return [...new Set([...BUILTIN_BASE_FONTS, ...getUserFontNames()])];
+}
 
 const FONT_MENU_CATEGORIES: ReadonlyArray<{ id: FontMenuCategory; label: string }> = [
   { id: 'all', label: t('dialog.toolbar.label') },
@@ -566,7 +571,7 @@ export class Toolbar {
     this.fontMenuCategory = this.fontMenuDocumentFonts.length > 0 ? 'document' : 'current';
     this.closeFontMenu();
     this.fontName.replaceChildren();
-    for (const name of BASE_FONTS) {
+    for (const name of baseFonts()) {
       this.ensureFontOption(name);
     }
     if (docFonts?.length) {
@@ -891,7 +896,7 @@ export class Toolbar {
       ? [{ value: this.fontName.value, label: this.fontName.value }]
       : [];
     const documentFonts = this.fontMenuDocumentFonts.map(name => ({ value: name, label: name }));
-    const baseFonts = BASE_FONTS.map(name => ({ value: name, label: name }));
+    const baseFontEntries = baseFonts().map(name => ({ value: name, label: name }));
     const fontSets = userSettings.getAllFontSets().map(fontSet => ({
       value: `__fontset__${fontSet.name}`,
       label: `◆ ${fontSet.name}`,
@@ -909,7 +914,7 @@ export class Toolbar {
         return this.uniqueFontMenuEntries([
           ...current,
           ...documentFonts,
-          ...baseFonts,
+          ...baseFontEntries,
           ...fontSets,
           ...getLocalFonts().map(name => ({ value: name, label: name })),
         ]);

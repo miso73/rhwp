@@ -1,0 +1,266 @@
+/**
+ * [#9804 후속] 내 글꼴 — 아이패드에서도 원하는 글꼴로 문서를 그리고 고를 수 있게.
+ *
+ * iPad 사파리는 기기에 설치한 글꼴을 웹 페이지에 쓰게 하지 않는다. 그래서 글꼴 파일을 앱 저장소
+ * (Cache Storage)에 넣어 두고, 시작할 때마다 FontFace 로 등록한다. 등록은 font-loader 의
+ * `registerLoadedLocalFontFace` 를 거쳐 "실제 프로그램을 가진 글꼴"로 취급되므로, 문서가 그 이름을
+ * 쓰면 대체 글꼴 대신 이 글꼴로 그린다.
+ *
+ *  - 눈누(무료) 글꼴: 마포마포나루·경기천년제목 Medium 은 인터넷이 될 때 한 번 받아 저장한다.
+ *  - 내 글꼴 파일: HY견명조·양재소슬처럼 무료 배포가 아닌 글꼴은 사용자가 가진 .ttf/.otf 파일을
+ *    "도구 > 내 글꼴 추가"로 불러온다. 파일은 이 기기의 앱 저장소에만 남고 어디에도 올라가지 않는다.
+ *    글꼴 이름은 파일 안의 이름표(name 테이블)에서 한글·영문 이름을 모두 읽어 등록한다.
+ */
+import { registerLoadedLocalFontFace } from '@/core/font-loader';
+
+const CACHE = 'rhwp-user-fonts';
+const META_KEY = 'rhwp-user-fonts';
+
+export interface UserFontMeta {
+  /** 저장 키(Cache 경로 끝). */
+  id: string;
+  /** 등록할 글꼴 이름들(첫 이름이 대표 이름). */
+  names: string[];
+  source: 'noonnu' | 'file';
+  fileName?: string;
+}
+
+/** 눈누에서 받는 무료 글꼴. url 은 눈누가 안내하는 웹폰트 주소다. */
+const NOONNU_PRESETS: { id: string; names: string[]; url: string }[] = [
+  {
+    id: 'noonnu-mapo-maponaru',
+    names: ['Mapo마포나루', '마포마포나루', 'MapoMapoNaru', 'Mapo 마포나루'],
+    url: 'https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.1/MapoMaponaruA.woff',
+  },
+  {
+    id: 'noonnu-gyeonggi-title-medium',
+    names: ['경기천년제목 Medium', '경기천년제목M', '경기천년제목 M', 'GyeonggiTitleM', 'Gyeonggi Title Medium'],
+    url: 'https://cdn.jsdelivr.net/gh/projectnoonnu/2410-3@1.0/Title_Medium.woff',
+  },
+];
+
+const registered = new Map<string, FontFace[]>();
+let onChange: (() => void) | null = null;
+
+function cacheUrl(id: string): string {
+  return new URL(`__user-fonts/${encodeURIComponent(id)}`, location.href).href;
+}
+
+function loadMeta(): UserFontMeta[] {
+  try {
+    const raw = localStorage.getItem(META_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.filter(m => m && typeof m.id === 'string' && Array.isArray(m.names)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveMeta(list: UserFontMeta[]): void {
+  try { localStorage.setItem(META_KEY, JSON.stringify(list)); } catch { /* 저장 공간 부족 등 */ }
+}
+
+/** 등록이 끝난 내 글꼴의 대표 이름들(도구 막대 글꼴 목록에 보탠다). */
+export function getUserFontNames(): string[] {
+  const names: string[] = [];
+  for (const meta of loadMeta()) {
+    if (registered.has(meta.id)) names.push(meta.names[0]);
+  }
+  return names;
+}
+
+export function getUserFonts(): UserFontMeta[] {
+  return loadMeta();
+}
+
+async function registerBytes(meta: UserFontMeta, bytes: ArrayBuffer): Promise<boolean> {
+  const faces: FontFace[] = [];
+  for (const name of meta.names) {
+    try {
+      const face = new FontFace(name, bytes.slice(0));
+      await face.load();
+      registerLoadedLocalFontFace(face, false);
+      faces.push(face);
+    } catch (e) {
+      console.warn('[user-fonts] 등록 실패', name, e);
+    }
+  }
+  if (faces.length === 0) return false;
+  registered.set(meta.id, faces);
+  return true;
+}
+
+async function storeBytes(id: string, bytes: ArrayBuffer): Promise<void> {
+  if (!('caches' in window)) return;
+  const cache = await caches.open(CACHE);
+  await cache.put(cacheUrl(id), new Response(bytes, { headers: { 'Content-Type': 'font/sfnt' } }));
+}
+
+async function readBytes(id: string): Promise<ArrayBuffer | null> {
+  if (!('caches' in window)) return null;
+  const cache = await caches.open(CACHE);
+  const res = await cache.match(cacheUrl(id));
+  return res ? res.arrayBuffer() : null;
+}
+
+function upsertMeta(meta: UserFontMeta): void {
+  const list = loadMeta().filter(m => m.id !== meta.id);
+  list.push(meta);
+  saveMeta(list);
+}
+
+/** 눈누 기본 글꼴을 (없으면) 받아 저장하고 등록한다. */
+async function ensurePresets(): Promise<number> {
+  let added = 0;
+  for (const preset of NOONNU_PRESETS) {
+    if (registered.has(preset.id)) continue;
+    let bytes = await readBytes(preset.id);
+    if (!bytes) {
+      if (!navigator.onLine) continue;
+      try {
+        const res = await fetch(preset.url, { mode: 'cors' });
+        if (!res.ok) continue;
+        bytes = await res.arrayBuffer();
+        await storeBytes(preset.id, bytes);
+      } catch {
+        continue;
+      }
+    }
+    const meta: UserFontMeta = { id: preset.id, names: preset.names, source: 'noonnu' };
+    upsertMeta(meta);
+    if (await registerBytes(meta, bytes)) added++;
+  }
+  return added;
+}
+
+/** 저장해 둔 내 글꼴 파일을 모두 등록한다. */
+async function restoreFiles(): Promise<number> {
+  let added = 0;
+  for (const meta of loadMeta()) {
+    if (meta.source !== 'file' || registered.has(meta.id)) continue;
+    const bytes = await readBytes(meta.id);
+    if (bytes && await registerBytes(meta, bytes)) added++;
+  }
+  return added;
+}
+
+// ── 글꼴 파일의 이름표(name 테이블) 읽기 ──
+
+function utf16be(view: DataView, off: number, len: number): string {
+  let s = '';
+  for (let i = 0; i + 1 < len; i += 2) s += String.fromCharCode(view.getUint16(off + i));
+  return s;
+}
+
+function macRoman(view: DataView, off: number, len: number): string {
+  let s = '';
+  for (let i = 0; i < len; i++) s += String.fromCharCode(view.getUint8(off + i));
+  return s;
+}
+
+/** sfnt(TTF/OTF/TTC 첫 글꼴)의 글꼴 이름들. 한글 이름을 앞에 둔다. 읽을 수 없으면 빈 배열. */
+export function readFontNames(bytes: ArrayBuffer): string[] {
+  try {
+    const view = new DataView(bytes);
+    let base = 0;
+    const tag = view.getUint32(0);
+    if (tag === 0x74746366 /* ttcf */) base = view.getUint32(12);
+    else if (tag !== 0x00010000 && tag !== 0x4f54544f /* OTTO */ && tag !== 0x74727565 /* true */) return [];
+    const numTables = view.getUint16(base + 4);
+    let nameOff = -1;
+    for (let i = 0; i < numTables; i++) {
+      const rec = base + 12 + i * 16;
+      if (view.getUint32(rec) === 0x6e616d65 /* name */) { nameOff = view.getUint32(rec + 8); break; }
+    }
+    if (nameOff < 0) return [];
+    const count = view.getUint16(nameOff + 2);
+    const strOff = nameOff + view.getUint16(nameOff + 4);
+    const ko: string[] = [];
+    const en: string[] = [];
+    // 1=family, 4=full name, 16=typographic family
+    for (const wanted of [1, 4, 16]) {
+      for (let i = 0; i < count; i++) {
+        const r = nameOff + 6 + i * 12;
+        const platform = view.getUint16(r);
+        const lang = view.getUint16(r + 4);
+        const nameId = view.getUint16(r + 6);
+        if (nameId !== wanted) continue;
+        const len = view.getUint16(r + 8);
+        const off = strOff + view.getUint16(r + 10);
+        let text = '';
+        if (platform === 3 || platform === 0) text = utf16be(view, off, len);
+        else if (platform === 1 && lang === 0) text = macRoman(view, off, len);
+        text = text.replace(/\0/g, '').trim();
+        if (!text) continue;
+        const target = platform === 3 && lang === 0x0412 ? ko : en;
+        if (!target.includes(text)) target.push(text);
+      }
+    }
+    return [...new Set([...ko, ...en])];
+  } catch {
+    return [];
+  }
+}
+
+/** 고른 글꼴 파일들을 저장·등록한다. 등록한 대표 이름 목록을 돌려준다. */
+export async function addFontFiles(files: FileList | File[]): Promise<{ added: string[]; failed: string[] }> {
+  const added: string[] = [];
+  const failed: string[] = [];
+  for (const file of Array.from(files)) {
+    try {
+      const bytes = await file.arrayBuffer();
+      let names = readFontNames(bytes);
+      if (names.length === 0) names = [file.name.replace(/\.[^.]+$/, '')];
+      const id = `file-${names[0]}`;
+      const meta: UserFontMeta = { id, names, source: 'file', fileName: file.name };
+      registered.delete(id);
+      if (!await registerBytes(meta, bytes)) { failed.push(file.name); continue; }
+      await storeBytes(id, bytes);
+      upsertMeta(meta);
+      added.push(names[0]);
+    } catch {
+      failed.push(file.name);
+    }
+  }
+  if (added.length) onChange?.();
+  return { added, failed };
+}
+
+export async function removeUserFont(id: string): Promise<void> {
+  for (const face of registered.get(id) ?? []) document.fonts.delete(face);
+  registered.delete(id);
+  saveMeta(loadMeta().filter(m => m.id !== id));
+  if ('caches' in window) {
+    try { await (await caches.open(CACHE)).delete(cacheUrl(id)); } catch { /* 무시 */ }
+  }
+  onChange?.();
+}
+
+/** 시작할 때 한 번: 저장된 글꼴을 등록하고, 인터넷이 되면 눈누 기본 글꼴을 받아 둔다. */
+export async function installUserFonts(changed: () => void): Promise<void> {
+  onChange = changed;
+  const restored = await restoreFiles();
+  const presets = await ensurePresets();
+  if (restored + presets > 0) changed();
+  // 처음엔 오프라인이었다가 나중에 연결되면 그때 받는다.
+  window.addEventListener('online', () => {
+    void ensurePresets().then(n => { if (n > 0) changed(); });
+  });
+}
+
+/** 파일 고르기 창을 띄워 글꼴 파일을 추가한다(도구 메뉴에서 호출). */
+export function pickFontFiles(done: (result: { added: string[]; failed: string[] }) => void): void {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.multiple = true;
+  input.accept = '.ttf,.otf,.ttc,.woff,.woff2,font/ttf,font/otf';
+  input.style.display = 'none';
+  input.addEventListener('change', () => {
+    const files = input.files;
+    input.remove();
+    if (!files || files.length === 0) return;
+    void addFontFiles(files).then(done);
+  });
+  document.body.appendChild(input);
+  input.click();
+}

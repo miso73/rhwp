@@ -1,5 +1,8 @@
 import { installIosCursorPad } from '@/view/ios-cursor-pad';
 import { installIosFontOffline } from '@/view/ios-font-offline';
+import { installUserFonts, pickFontFiles } from '@/view/user-fonts';
+import { installMacros } from '@/macro/macro-ui';
+import { showToast as showMacroToast } from '@/ui/toast';
 import { installIosViewportFit } from '@/view/ios-viewport';
 import { DocumentOpenSession } from './core/document-open-session';
 import { setLinkHostHandler } from './core/link-navigation';
@@ -1236,6 +1239,73 @@ function setupZoomControls(): void {
   });
   // [#9804 후속] iPad 오프라인 글꼴 — CDN 글꼴(함초롬바탕 등)을 미리 받아 두고, 도구 메뉴에 '모두 받기'.
   installIosFontOffline();
+  // [#9804 후속] 내 글꼴(눈누 기본 글꼴 + 사용자 글꼴 파일)과 한글 매크로(.msr).
+  const refreshForUserFonts = () => {
+    eventBus.emit('local-fonts-changed', { source: 'user-fonts' });
+    if (!canvasView || wasm.pageCount === 0) return;
+    wasm.invalidateCanvasMetricFonts();
+    wasm.refreshLayout();
+    eventBus.emit('document-view-changed');
+  };
+  void installUserFonts(refreshForUserFonts);
+  {
+    const dropdown = document.querySelector('.menu-item[data-menu="tool"] .menu-dropdown');
+    if (dropdown && !dropdown.querySelector('#rhwp-user-font-item')) {
+      const item = document.createElement('div');
+      item.className = 'md-item';
+      item.id = 'rhwp-user-font-item';
+      item.innerHTML = '<span class="md-icon"></span><span class="md-label">내 글꼴 추가(글꼴 파일)…</span>';
+      item.addEventListener('click', () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        pickFontFiles(({ added, failed }) => {
+          showMacroToast({
+            message: (added.length ? `글꼴 추가: ${added.join(', ')}` : '')
+              + (failed.length ? `\n읽지 못한 파일: ${failed.join(', ')}` : ''),
+            durationMs: 6000,
+          });
+        });
+      });
+      dropdown.appendChild(item);
+    }
+  }
+  installMacros({
+    applyCharFormat: (props) => eventBus.emit('format-char', props),
+    replaceAll: (items) => {
+      const ih = inputHandler as any;
+      let count = 0;
+      const apply = (w: any) => {
+        for (const it of items) {
+          const r = w.replaceAll(it.find, it.replace, it.caseSensitive);
+          if (r?.ok) count += Number(r.count) || 0;
+        }
+      };
+      if (ih?.executeOperation) {
+        ih.cursor?.clearSelection?.();
+        ih.executeOperation({ kind: 'snapshot', operationType: 'replaceAll', operation: (w: any) => {
+          apply(w);
+          return ih.getCursorPosition();
+        } });
+      } else {
+        apply(wasm);
+        eventBus.emit('document-changed');
+      }
+      return count;
+    },
+    command: (id) => { void dispatcher.dispatch(id); },
+    key: (key, mods) => {
+      const ih = inputHandler as any;
+      ih?.onKeyDown?.(new KeyboardEvent('keydown', {
+        key, code: key, bubbles: true, cancelable: true, shiftKey: !!mods?.shift, ctrlKey: !!mods?.ctrl,
+      }));
+    },
+    cancelSelection: () => {
+      const ih = inputHandler as any;
+      if (!ih?.cursor?.hasSelection?.()) return;
+      ih.cursor.clearSelection();
+      ih.updateSelection?.();
+      ih.updateCaret?.();
+    },
+  }, (text, ms) => showMacroToast({ message: text, durationMs: ms ?? 3000 }));
   // [#9804 후속] iPad 가상 키보드가 덮지 않는 높이로 맞추고, 바뀌면 캐럿을 화면 안으로.
   installIosViewportFit(() => {
     const ih = inputHandler as any;
