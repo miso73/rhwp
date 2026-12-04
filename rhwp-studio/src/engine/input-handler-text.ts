@@ -2,6 +2,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { smartQuotesEnabled, smartenQuotes } from './smart-quotes';
+import { iosInsertedText, iosInsertedTextLoose } from './ios-text-diff';
+export { iosInsertedText, iosInsertedTextLoose };
 import { normalizeTextNewlines } from '../core/text-newlines';
 import {
   InsertTextCommand,
@@ -37,22 +39,6 @@ import type { NavigationKeyInput } from './navigation-keymap';
  */
 function charCount(s: string): number {
   return [...s].length;
-}
-
-/**
- * [#9804] contentEditable 값이 기준 텍스트에 한 군데 끼워 넣은 결과일 때 끼워진 부분을 돌려준다.
- * 기준 텍스트의 글자가 지워졌으면 null.
- */
-export function iosInsertedText(base: string, text: string): string | null {
-  if (text.length < base.length) return null;
-  let p = 0;
-  const maxP = base.length;
-  while (p < maxP && base.charCodeAt(p) === text.charCodeAt(p)) p++;
-  let sfx = 0;
-  const maxS = base.length - p;
-  while (sfx < maxS && base.charCodeAt(base.length - 1 - sfx) === text.charCodeAt(text.length - 1 - sfx)) sfx++;
-  if (p + sfx < base.length) return null;
-  return text.slice(p, text.length - sfx);
 }
 
 /** [#9804] iOS 폴백 세션이 기억하는 캐럿 위치 키 (본문·머리말/꼬리말·각주 공통). */
@@ -747,8 +733,7 @@ export function onInput(this: any, e?: InputEvent): void {
     const fullText = text;
     if (this._iosBaseText) {
       // 거울 끝의 보조 줄바꿈은 브라우저가 지우거나 덧붙이기도 하므로 비교에서 뺀다.
-      const trimEnd = (v: string) => (v.endsWith('\n') ? v.slice(0, -1) : v);
-      const inserted = iosInsertedText(trimEnd(normalizeTextNewlines(this._iosBaseText)), trimEnd(text));
+      const inserted = iosInsertedTextLoose(normalizeTextNewlines(this._iosBaseText), text);
       if (inserted === null) {
         // 기준 텍스트의 글자가 지워졌다 — 대응시킬 수 없으니 입력칸만 비우고 세션을 끝낸다.
         this.resetIosInputSession?.();

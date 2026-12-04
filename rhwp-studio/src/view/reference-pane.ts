@@ -22,9 +22,15 @@ export interface ReferenceHost {
   /** 문서를 편집 창에 연다(저장 안 함 확인 없이). edited 면 수정됨으로 표시한다. */
   openInEditor(doc: RefDoc): Promise<boolean>;
   toast(text: string, ms?: number): void;
+  /** 편집 화면 배율(본문 맞춤용). */
+  getZoom(): { zoom: number; mode: 'none' | 'fitWidth' | 'fitPage' } | null;
+  setZoom(zoom: number, mode?: 'none' | 'fitWidth' | 'fitPage'): void;
+  /** 편집 문서 첫 쪽의 본문 상자(px, 100% 기준). */
+  getBody(): { pageWidth: number; left: number; right: number } | null;
 }
 
 const WIDTH_KEY = 'rhwp-ref-pane-width';
+const BODYFIT_KEY = 'rhwp-ref-body-fit';
 const MIN_W = 240;
 
 let host: ReferenceHost | null = null;
@@ -37,6 +43,12 @@ let body: HTMLElement | null = null;
 let titleEl: HTMLElement | null = null;
 let observer: IntersectionObserver | null = null;
 let renderToken = 0;
+/** 참고 창이 열려 있는 동안 왼쪽 편집 화면을 본문 폭에 맞출지 */
+let bodyFit = localStorage.getItem(BODYFIT_KEY) !== 'off';
+/** 참고 창을 열기 전 편집 화면 배율(닫을 때 되돌린다) */
+let savedZoom: { zoom: number; mode: 'none' | 'fitWidth' | 'fitPage' } | null = null;
+let bodyFitBtn: HTMLButtonElement | null = null;
+let alignTimer: ReturnType<typeof setTimeout> | null = null;
 
 function css(): void {
   if (document.getElementById('rhwp-ref-style')) return;
@@ -59,8 +71,14 @@ html.rhwp-ios.rhwp-standalone #rhwp-ref-pane { top: calc(env(safe-area-inset-top
 #rhwp-ref-pane .rp-text { background: #fff; padding: 14px 16px; line-height: 1.75; font-size: calc(15px * var(--rhwp-ref-zoom, 1));
   -webkit-user-select: text; user-select: text; white-space: pre-wrap; word-break: keep-all; color: #111; }
 #rhwp-ref-pane .rp-text p { margin: 0 0 .5em; min-height: 1em; }
-#rhwp-ref-pane .rp-grip { position: absolute; left: -9px; top: 0; bottom: 0; width: 18px; cursor: col-resize; touch-action: none; }
-#rhwp-ref-pane .rp-grip::after { content: ''; position: absolute; left: 7px; top: 50%; width: 4px; height: 44px; margin-top: -22px; border-radius: 2px; background: #9aa0ab; }
+#rhwp-ref-pane .rp-grip { position: absolute; left: -16px; top: 0; bottom: 0; width: 32px; cursor: col-resize; touch-action: none; z-index: 2; }
+#rhwp-ref-pane .rp-grip::before { content: ''; position: absolute; left: 15px; top: 0; bottom: 0; width: 2px; background: #b7bcc6; }
+#rhwp-ref-pane .rp-grip::after { content: '⋮'; position: absolute; left: 4px; top: 50%; width: 24px; height: 64px; margin-top: -32px;
+  border-radius: 12px; background: #fff; border: 1px solid #9aa0ab; box-shadow: 0 1px 4px rgba(0,0,0,.2);
+  color: #555; font: 700 18px/64px system-ui, sans-serif; text-align: center; }
+#rhwp-ref-pane .rp-grip.dragging::after { background: #1463ff; color: #fff; border-color: #1463ff; }
+/* 본문 맞춤: 쪽 여백을 화면 밖으로 두고 본문만 꽉 차게 — 옆으로 밀리지 않게 가로 스크롤은 막는다 */
+html.rhwp-ref-open.rhwp-body-fit #scroll-container { overflow-x: hidden !important; }
 #rhwp-ref-pane .rp-empty { color: #666; padding: 20px; line-height: 1.6; }
 `;
   document.head.appendChild(style);
@@ -110,6 +128,12 @@ function buildPane(): void {
   const minus = btn('−', '작게', () => { zoom = Math.max(0.5, Math.round((zoom - 0.15) * 100) / 100); render(); });
   const plus = btn('+', '크게', () => { zoom = Math.min(3, Math.round((zoom + 0.15) * 100) / 100); render(); });
   const swap = btn('⇄', '편집 문서와 바꾸기', () => { void swapWithEditor(); });
+  bodyFitBtn = btn('본문', '왼쪽 편집 화면을 본문 폭에 맞추기', () => {
+    bodyFit = !bodyFit;
+    try { localStorage.setItem(BODYFIT_KEY, bodyFit ? 'on' : 'off'); } catch { /* 무시 */ }
+    syncBodyFitBtn();
+    if (bodyFit) applyBodyFit(); else restoreZoom();
+  });
   const open = btn('열기', '다른 참고 문서 열기', () => pickReferenceFile());
   const close = btn('✕', '참고 창 닫기', () => { void closeReference(); });
   const sync = () => {
@@ -117,7 +141,8 @@ function buildPane(): void {
     textBtn.classList.toggle('on', mode === 'text');
   };
   sync();
-  head.append(titleEl, pageBtn, textBtn, minus, plus, swap, open, close);
+  head.append(titleEl, bodyFitBtn, pageBtn, textBtn, minus, plus, swap, open, close);
+  syncBodyFitBtn();
   body = document.createElement('div');
   body.className = 'rp-body';
   const grip = document.createElement('div');
@@ -126,13 +151,16 @@ function buildPane(): void {
   grip.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     grip.setPointerCapture(e.pointerId);
+    grip.classList.add('dragging');
     const move = (ev: PointerEvent) => setWidth(window.innerWidth - ev.clientX);
     const up = () => {
+      grip.classList.remove('dragging');
       grip.removeEventListener('pointermove', move);
       grip.removeEventListener('pointerup', up);
       grip.removeEventListener('pointercancel', up);
       relayoutEditor();
       render();
+      scheduleBodyFit(120);
     };
     grip.addEventListener('pointermove', move);
     grip.addEventListener('pointerup', up);
@@ -147,14 +175,58 @@ function showPane(): void {
   setWidth(savedWidth());
   document.documentElement.classList.add('rhwp-ref-open');
   pane!.style.display = 'flex';
+  if (!savedZoom) savedZoom = host?.getZoom() ?? null;
   relayoutEditor();
+  scheduleBodyFit(150);
 }
 
 function hidePane(): void {
   document.documentElement.classList.remove('rhwp-ref-open');
   if (pane) pane.style.display = 'none';
   observer?.disconnect();
+  restoreZoom();
+  savedZoom = null;
   relayoutEditor();
+}
+
+function syncBodyFitBtn(): void {
+  bodyFitBtn?.classList.toggle('on', bodyFit);
+}
+
+function scheduleBodyFit(ms: number): void {
+  if (alignTimer) clearTimeout(alignTimer);
+  alignTimer = setTimeout(() => { alignTimer = null; applyBodyFit(); }, ms);
+}
+
+/** 왼쪽 편집 화면 배율을 본문 폭에 맞추고, 왼쪽 여백만큼 옆으로 옮겨 본문이 꽉 차게 한다. */
+function applyBodyFit(): void {
+  if (!bodyFit || !current || !host) return;
+  const sc = document.getElementById('scroll-container');
+  const body = host.getBody();
+  if (!sc || !body || body.right - body.left <= 0) return;
+  const bodyW = body.right - body.left;
+  const pad = 10;
+  const zoom = Math.max(0.3, Math.min(4, (sc.clientWidth - pad * 2) / bodyW));
+  document.documentElement.classList.add('rhwp-body-fit');
+  const cur = host.getZoom();
+  if (!cur || Math.abs(cur.zoom - zoom) > 0.005) host.setZoom(zoom, 'none');
+  // 새 배율로 쪽이 다시 그려진 뒤 한 번만 가로 위치를 맞춘다(계속 붙잡지 않는다).
+  const expectW = body.pageWidth * zoom;
+  let tries = 0;
+  const align = () => {
+    const canvas = sc.querySelector('canvas') as HTMLCanvasElement | null;
+    const w = canvas?.getBoundingClientRect().width ?? 0;
+    if ((!canvas || Math.abs(w - expectW) > 3) && tries++ < 20) { setTimeout(align, 60); return; }
+    if (!canvas) return;
+    const pageLeft = canvas.getBoundingClientRect().left - sc.getBoundingClientRect().left + sc.scrollLeft;
+    sc.scrollLeft = Math.max(0, Math.round(pageLeft + body.left * zoom - pad));
+  };
+  requestAnimationFrame(() => requestAnimationFrame(align));
+}
+
+function restoreZoom(): void {
+  document.documentElement.classList.remove('rhwp-body-fit');
+  if (savedZoom && host) host.setZoom(savedZoom.zoom, savedZoom.mode);
 }
 
 function updateTitle(): void {
@@ -299,11 +371,17 @@ async function swapWithEditor(): Promise<void> {
   if (!ok) return;
   if (main) {
     await load(main);
+    scheduleBodyFit(400);
     host.toast(`'${next.fileName}'을(를) 편집합니다. '${main.fileName}'은(는) 참고 창으로 옮겼습니다.`, 4000);
   } else {
     current = null;
     hidePane();
   }
+}
+
+/** 편집 창에 다른 문서가 열린 뒤 본문 맞춤을 다시 한다. */
+export function refitEditorBody(): void {
+  if (current) scheduleBodyFit(300);
 }
 
 export function isReferenceOpen(): boolean {
@@ -325,8 +403,11 @@ export function installReferencePane(h: ReferenceHost): void {
     const openItem = dropdown.querySelector('[data-cmd="file:open"]');
     dropdown.insertBefore(item, openItem?.nextSibling ?? null);
   }
+  let lastW = window.innerWidth;
   window.addEventListener('resize', () => {
-    if (!current || mode !== 'page') return;
+    if (!current) return;
+    if (window.innerWidth !== lastW) { lastW = window.innerWidth; scheduleBodyFit(300); }
+    if (mode !== 'page') return;
     clearTimeout((installReferencePane as any)._t);
     (installReferencePane as any)._t = setTimeout(render, 250);
   });

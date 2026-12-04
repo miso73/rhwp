@@ -2,7 +2,7 @@ import { installIosCursorPad } from '@/view/ios-cursor-pad';
 import { installIosFontOffline } from '@/view/ios-font-offline';
 import { installUserFonts, pickFontFiles } from '@/view/user-fonts';
 import { installMacros } from '@/macro/macro-ui';
-import { installReferencePane } from '@/view/reference-pane';
+import { installReferencePane, refitEditorBody } from '@/view/reference-pane';
 import { showToast as showMacroToast } from '@/ui/toast';
 import { installIosViewportFit } from '@/view/ios-viewport';
 import { DocumentOpenSession } from './core/document-open-session';
@@ -1296,6 +1296,22 @@ function setupZoomControls(): void {
       });
     }),
     toast: (text, ms) => showMacroToast({ message: text, durationMs: ms ?? 3000 }),
+    getZoom: () => {
+      const vm = canvasView?.getViewportManager();
+      return vm ? { zoom: vm.getZoom(), mode: vm.getZoomFitMode() } : null;
+    },
+    setZoom: (zoom, mode = 'none') => { canvasView?.getViewportManager().setZoom(zoom, undefined, mode); },
+    getBody: () => {
+      if (wasm.pageCount === 0) return null;
+      try {
+        const pi = wasm.getPageInfo(0);
+        const left = Number.isFinite(pi.bodyLeft) ? pi.bodyLeft : pi.marginLeft;
+        const right = Number.isFinite(pi.bodyRight) ? pi.bodyRight : pi.width - pi.marginRight;
+        return { pageWidth: pi.width, left, right };
+      } catch {
+        return null;
+      }
+    },
   });
   installMacros({
     applyCharFormat: (props) => eventBus.emit('format-char', props),
@@ -2263,6 +2279,7 @@ eventBus.on('open-document-bytes', async (payload) => {
       return;
     }
     await loadBytes(data.bytes, data.fileName, data.fileHandle);
+    refitEditorBody();
     notifyDone(true);
   } catch (error) {
     // #265: WASM 파서 에러 (예: HWP 3.0 미지원) 를 사용자에게 전파
