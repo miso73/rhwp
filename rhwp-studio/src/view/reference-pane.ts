@@ -27,6 +27,10 @@ export interface ReferenceHost {
   setZoom(zoom: number, mode?: 'none' | 'fitWidth' | 'fitPage'): void;
   /** 편집 문서 첫 쪽의 본문 상자(px, 100% 기준). */
   getBody(): { pageWidth: number; left: number; right: number } | null;
+  /** 지금 화면 가운데 쪽의 본문 왼쪽 끝이 놓인 가로 스크롤 좌표(현재 배율). */
+  getBodyScrollLeft(): number | null;
+  /** 편집 화면 배율이 바뀔 때마다 부른다(핀치·배율 막대·맞춤 단추 포함). */
+  onZoomChanged?(cb: () => void): void;
   /** 편집 문서의 캐럿 자리에 글을 넣는다(붙이기와 같은 경로·되돌리기 가능). */
   insertText(text: string): void;
 }
@@ -51,10 +55,14 @@ let bodyFit = localStorage.getItem(BODYFIT_KEY) !== 'off';
 let savedZoom: { zoom: number; mode: 'none' | 'fitWidth' | 'fitPage' } | null = null;
 let bodyFitBtn: HTMLButtonElement | null = null;
 let alignTimer: ReturnType<typeof setTimeout> | null = null;
-/** 본문 맞춤으로 정한 배율·가로 위치. 그 밖의 가로 이동은 되돌린다. */
+/** 본문 맞춤으로 정한 배율. 가로 위치는 레이아웃에서 매번 새로 계산해 지킨다. */
 let fitZoom = 0;
-let fitScrollLeft: number | null = null;
+/** 본문 맞춤이 지금 화면에 적용돼 있는지(배율을 정하고 가로 위치를 맞춘 뒤 참) */
+let fitActive = false;
+let fitWidth = 0;
 let guardInstalled = false;
+/** 본문 맞춤과 쪽 여백 사이 여유(px) — 캐럿을 화면 안에 두는 여유(20px)보다 넓게 */
+const FIT_PAD = 26;
 /** 참고 창에서 마지막으로 고른 글 / 복사한 글 */
 let paneSelection = '';
 let lastCopied = '';
@@ -71,8 +79,14 @@ html.rhwp-ref-open #rhwp-cursor-pad { right: var(--rhwp-ref-w, 420px) !important
   display: flex; flex-direction: column; z-index: 50; box-sizing: border-box; font: 14px system-ui, -apple-system, sans-serif; }
 html.rhwp-ios.rhwp-standalone #rhwp-ref-pane { top: calc(env(safe-area-inset-top, 0px) + var(--rhwp-ios-top-gap, 30px));
   height: calc(var(--rhwp-vvh, 100dvh) - env(safe-area-inset-top, 0px) - var(--rhwp-ios-top-gap, 30px)); }
-#rhwp-ref-pane .rp-head { display: flex; align-items: center; gap: 4px; padding: 5px 6px; background: #f7f8fa; border-bottom: 1px solid #d5d8de; flex-wrap: wrap; }
-#rhwp-ref-pane .rp-title { flex: 1 1 120px; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; }
+#rhwp-ref-pane .rp-head { display: flex; flex-direction: column; gap: 4px; padding: 5px 6px; background: #f7f8fa; border-bottom: 1px solid #d5d8de; }
+#rhwp-ref-pane .rp-titlerow { display: flex; align-items: center; gap: 6px; }
+#rhwp-ref-pane .rp-title { flex: 1 1 auto; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 4px 0; }
+/* 단추는 늘 같은 순서로 한 줄에 — 창이 좁으면 옆으로 밀어서 본다(줄이 바뀌며 자리가 뒤섞이지 않게) */
+#rhwp-ref-pane .rp-tools { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+#rhwp-ref-pane .rp-tools::-webkit-scrollbar { display: none; }
+#rhwp-ref-pane .rp-tools button { flex: 0 0 auto; }
+#rhwp-ref-pane .rp-sep { flex: 0 0 1px; align-self: stretch; margin: 4px 2px; background: #cfd3da; }
 #rhwp-ref-pane button { min-width: 36px; min-height: 34px; padding: 0 8px; border: 1px solid #c3c7cf; border-radius: 6px; background: #fff; font: 13px system-ui, sans-serif; cursor: pointer; color: #222; }
 #rhwp-ref-pane button.on { background: #1463ff; color: #fff; border-color: #1463ff; }
 #rhwp-ref-pane .rp-body { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; padding: 8px; }
@@ -152,7 +166,15 @@ function buildPane(): void {
     textBtn.classList.toggle('on', mode === 'text');
   };
   sync();
-  head.append(titleEl, bodyFitBtn, pageBtn, textBtn, minus, plus, copyBtn, insertBtn, swap, open, close);
+  const tools = document.createElement('div');
+  tools.className = 'rp-tools';
+  const sep = () => { const d = document.createElement('span'); d.className = 'rp-sep'; return d; };
+  tools.append(bodyFitBtn, sep(), pageBtn, textBtn, minus, plus, sep(), copyBtn, insertBtn, sep(), swap, open);
+  // 닫기는 창이 좁아도 늘 보이게 제목 줄 오른쪽에 둔다.
+  const titleRow = document.createElement('div');
+  titleRow.className = 'rp-titlerow';
+  titleRow.append(titleEl, close);
+  head.append(titleRow, tools);
   syncBodyFitBtn();
   body = document.createElement('div');
   body.className = 'rp-body';
@@ -209,6 +231,12 @@ function scheduleBodyFit(ms: number): void {
   alignTimer = setTimeout(() => { alignTimer = null; applyBodyFit(); }, ms);
 }
 
+/** 본문 맞춤의 가로 스크롤 목표 — 레이아웃(쪽 위치·배율)에서 매번 새로 계산한다. */
+function fitTarget(): number | null {
+  const x = host?.getBodyScrollLeft();
+  return x == null || !Number.isFinite(x) ? null : Math.max(0, Math.round(x - FIT_PAD));
+}
+
 /** 왼쪽 편집 화면 배율을 본문 폭에 맞추고, 왼쪽 여백만큼 옆으로 옮겨 본문이 꽉 차게 한다. */
 function applyBodyFit(): void {
   if (!bodyFit || !current || !host) return;
@@ -216,58 +244,63 @@ function applyBodyFit(): void {
   const body = host.getBody();
   if (!sc || !body || body.right - body.left <= 0) return;
   const bodyW = body.right - body.left;
-  // 캐럿을 화면 안에 두는 여유(20px)보다 넓게 둬 줄 끝에서 화면이 옆으로 밀리지 않게 한다.
-  const pad = 26;
-  const zoom = Math.max(0.3, Math.min(4, (sc.clientWidth - pad * 2) / bodyW));
-  fitZoom = zoom;
-  fitScrollLeft = null;
+  const zoom = Math.max(0.3, Math.min(4, (sc.clientWidth - FIT_PAD * 2) / bodyW));
   installScrollGuard(sc);
+  fitActive = false;
+  fitZoom = zoom;
+  fitWidth = sc.clientWidth;
   document.documentElement.classList.add('rhwp-body-fit');
   const cur = host.getZoom();
   if (!cur || Math.abs(cur.zoom - zoom) > 0.005) host.setZoom(zoom, 'none');
-  // 새 배율로 쪽이 다시 그려진 뒤 한 번만 가로 위치를 맞춘다(계속 붙잡지 않는다).
-  const expectW = body.pageWidth * zoom;
-  let tries = 0;
-  const align = () => {
-    const canvas = sc.querySelector('canvas') as HTMLCanvasElement | null;
-    const w = canvas?.getBoundingClientRect().width ?? 0;
-    if ((!canvas || Math.abs(w - expectW) > 3) && tries++ < 20) { setTimeout(align, 60); return; }
-    if (!canvas) return;
-    const pageLeft = canvas.getBoundingClientRect().left - sc.getBoundingClientRect().left + sc.scrollLeft;
-    fitScrollLeft = Math.max(0, Math.round(pageLeft + body.left * zoom - pad));
-    sc.scrollLeft = fitScrollLeft;
-  };
-  requestAnimationFrame(() => requestAnimationFrame(align));
+  // 새 배율로 다시 배치된 뒤 가로 위치를 맞춘다. 그 뒤로는 가드가 같은 계산으로 지킨다.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!bodyFit || !current) return;
+    fitActive = true;
+    keepFit(sc);
+  }));
+}
+
+/** 본문 맞춤 중 가로 위치를 목표에 둔다. 사용자가 배율을 바꿨으면 맞춤을 끄고 단추에도 보인다. */
+function keepFit(sc: HTMLElement): void {
+  if (!fitActive || !bodyFit || !current) return;
+  const z = host?.getZoom()?.zoom ?? fitZoom;
+  if (Math.abs(z - fitZoom) > 0.005) {
+    // 핀치·배율 막대·폭/쪽 맞춤 단추로 배율을 바꿈 — 본문 맞춤을 풀고 단추를 꺼서 보여 준다.
+    // 다시 누르면 본문 맞춤으로 돌아온다.
+    fitActive = false;
+    bodyFit = false;
+    syncBodyFitBtn();
+    document.documentElement.classList.remove('rhwp-body-fit');
+    return;
+  }
+  const target = fitTarget();
+  if (target !== null && Math.abs(sc.scrollLeft - target) > 1) sc.scrollLeft = target;
 }
 
 /**
  * 본문 맞춤 중 가로 위치를 지킨다. 손가락으로는 옆으로 못 밀게 막아 두었지만, iPad 사파리는
- * 입력칸에 초점이 갈 때나 키보드가 오르내릴 때 스크롤을 스스로 옮긴다(실기기 fix12: 화면을
- * 터치하자 본문이 오른쪽으로 쏠린 채 돌아오지 않음). 그런 가로 이동은 그 자리에서 되돌린다.
- * 사용자가 배율을 바꾸면 본문 맞춤을 그만둔다.
+ * 입력칸에 초점이 갈 때나 키보드가 오르내릴 때 스크롤을 스스로 옮기고, 편집 화면 폭이 바뀌면
+ * 쪽 둘레의 가로 여유도 달라진다(실기기 fix13: 화면을 내리자 본문이 옆으로 밀리고 오른쪽 글이
+ * 잘림). 목표 위치를 매번 레이아웃에서 새로 계산해 되돌리고, 폭이 바뀌면 배율부터 다시 맞춘다.
  */
 function installScrollGuard(sc: HTMLElement): void {
   if (guardInstalled) return;
   guardInstalled = true;
-  const fix = () => {
-    if (!current || !bodyFit || fitScrollLeft === null) return;
-    if (!document.documentElement.classList.contains('rhwp-body-fit')) return;
-    const z = host?.getZoom()?.zoom ?? fitZoom;
-    if (Math.abs(z - fitZoom) > 0.005) {
-      // 사용자가 배율을 바꿈 — 맞춤을 풀고 손대지 않는다.
-      document.documentElement.classList.remove('rhwp-body-fit');
-      fitScrollLeft = null;
-      return;
-    }
-    if (Math.abs(sc.scrollLeft - fitScrollLeft) > 1) sc.scrollLeft = fitScrollLeft;
-  };
+  const fix = () => keepFit(sc);
   sc.addEventListener('scroll', fix, { passive: true });
   window.visualViewport?.addEventListener('resize', () => requestAnimationFrame(fix));
   document.addEventListener('focusin', () => requestAnimationFrame(fix));
+  host?.onZoomChanged?.(() => requestAnimationFrame(fix));
+  // 편집 화면 폭이 바뀌면(창·참고 창 폭·화면 회전) 본문 폭에 다시 맞춘다.
+  new ResizeObserver(() => {
+    if (!bodyFit || !current || !document.documentElement.classList.contains('rhwp-ref-open')) return;
+    if (Math.abs(sc.clientWidth - fitWidth) > 2) scheduleBodyFit(120);
+    else requestAnimationFrame(fix);
+  }).observe(sc);
 }
 
 function restoreZoom(): void {
-  fitScrollLeft = null;
+  fitActive = false;
   document.documentElement.classList.remove('rhwp-body-fit');
   if (savedZoom && host) host.setZoom(savedZoom.zoom, savedZoom.mode);
 }

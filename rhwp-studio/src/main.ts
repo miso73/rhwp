@@ -1322,6 +1322,27 @@ function setupZoomControls(): void {
         return null;
       }
     },
+    onZoomChanged: (cb) => { eventBus.on('zoom-level-display', () => cb()); },
+    getBodyScrollLeft: () => {
+      // 지금 화면 가운데 쪽의 본문 왼쪽 끝이 놓인 가로 스크롤 좌표(레이아웃에서 바로 계산).
+      // 창 폭이 바뀌면 쪽 둘레의 가로 여유(팬 공간)도 달라지므로 매번 새로 계산한다.
+      const cv = canvasView;
+      if (!cv || wasm.pageCount === 0) return null;
+      try {
+        const vm = cv.getViewportManager();
+        const vs = cv.getVirtualScroll();
+        const { width, height } = vm.getViewportSize();
+        const page = Math.max(0, Math.min(wasm.pageCount - 1,
+          vs.getPageAtPoint(vm.getScrollX() + width / 2, vm.getScrollY() + height / 2)));
+        const pi = wasm.getPageInfo(page);
+        const left = Number.isFinite(pi.bodyLeft) ? pi.bodyLeft : pi.marginLeft;
+        const content = document.getElementById('scroll-content');
+        const contentLeft = content?.offsetLeft ?? 0;
+        return contentLeft + vs.getPageLeftResolved(page, vs.getTotalWidth()) + left * vm.getZoom();
+      } catch {
+        return null;
+      }
+    },
   });
   installMacros({
     applyCharFormat: (props) => eventBus.emit('format-char', props),
