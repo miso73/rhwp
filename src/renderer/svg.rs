@@ -956,7 +956,8 @@ impl SvgRenderer {
                         };
                         let mark_font_size = font_size * 0.5;
                         for (i, c) in run.text.chars().enumerate() {
-                            if c == ' ' {
+                            // 띄어쓰기 표시(∨)는 조판부호를 켰을 때만
+                            if c == ' ' && self.show_control_codes {
                                 let cx = node.bbox.x + origin(i);
                                 // ∨ 기호를 공백 영역 중앙 하단에 배치
                                 let next_x = if i + 1 < char_positions.len() {

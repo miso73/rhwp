@@ -4023,6 +4023,8 @@ export class CanvasKitLayerRenderer {
           const y = baselineY + mark.y;
           const size = mark.fontSize;
           if (mark.kind === 'space') {
+            // 띄어쓰기 표시(∨)는 조판부호를 켰을 때만 — 문단부호만 켜면 ↵/→ 만 보인다
+            if (!this.currentShowControlCodes) continue;
             canvas.drawLine(x, y - size * 0.45, x + size * 0.25, y - size * 0.15, paint);
             canvas.drawLine(x + size * 0.25, y - size * 0.15, x + size * 0.5, y - size * 0.45, paint);
           } else if (mark.kind === 'tab') {

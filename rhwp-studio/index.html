@@ -35,6 +35,7 @@
               <div class="md-item disabled"><span class="md-icon"></span><span class="md-label" data-i18n="menu.file.label.x46b91c">(최근 문서 없음)</span></div>
             </div>
           </div>
+          <div class="md-item disabled" data-cmd="file:close-doc"><span class="md-icon"></span><span class="md-label">문서 닫기</span></div>
           <div class="md-item disabled" data-cmd="file:save"><span class="md-icon icon-save"></span><span class="md-label" data-i18n="command.file.save.label">저장</span><span class="md-shortcut">Ctrl+S</span></div>
           <div class="md-item disabled" data-cmd="file:save-as"><span class="md-icon"></span><span class="md-label" data-i18n="command.file.saveAs.label">다른 이름으로 저장(A)...</span><span class="md-shortcut">Ctrl+Shift+S</span></div>
           <div class="md-item disabled" data-cmd="file:print-to-pdf" title="브라우저 인쇄 창에서 ‘대상 → PDF로 저장’을 선택합니다." data-i18n-title="command.file.printToPdf.tooltip"><span class="md-icon icon-pdf"></span><span class="md-label" data-i18n="command.file.printToPdf.label">PDF로 저장…</span></div>
@@ -624,12 +625,13 @@
           <div class="sb-ribbon-group sb-color-ribbon-group">
             <div class="sb-command-group sb-color-group">
               <!-- 글자색 -->
-              <span class="sb-color-wrap">
+              <span id="text-color-dropdown" class="sb-color-wrap sb-dropdown">
                 <button id="btn-text-color" class="sb-btn sb-has-arrow" title="글자 색" data-i18n-title="ui.btnTextColor.tooltip">
                   <span class="sb-color-visual"><span class="sb-ga" data-i18n="ui.btnTextColor.sample">가</span><span id="color-bar"></span></span>
                   <span class="sb-dd">▾</span>
                 </button>
                 <input id="text-color-picker" type="color" value="#000000" tabindex="-1" aria-label="글자 색 선택" data-i18n-aria-label="ui.textColorPicker.ariaLabel" />
+                <div id="text-color-palette" class="sb-hl-palette sb-tc-palette"></div>
               </span>
               <!-- 형광펜 -->
               <span id="highlight-dropdown" class="sb-dropdown">

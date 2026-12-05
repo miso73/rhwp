@@ -2299,6 +2299,14 @@ eventBus.on('create-new-document', (payload) => {
     await createNewDocument();
   })();
 });
+// 문서 닫기: 저장 확인 → 현재 문서를 버리고 빈 문서 상태로 돌아간다(앱은 닫지 않는다).
+eventBus.on('close-document', () => {
+  void (async () => {
+    if (!await canReplaceCurrentDocument()) return;
+    await createNewDocument();
+    showToast({ message: '문서를 닫았습니다.', durationMs: 1800 });
+  })();
+});
 eventBus.on('open-document-bytes', async (payload) => {
   const data = payload as {
     bytes: Uint8Array;

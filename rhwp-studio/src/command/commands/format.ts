@@ -331,6 +331,14 @@ export const formatCommands: CommandDef[] = [
     },
   },
   {
+    id: 'format:clear-bullet',
+    label: '글머리표 없음',
+    canExecute: (ctx) => ctx.hasDocument,
+    execute(services) {
+      services.getInputHandler()?.clearBullet();
+    },
+  },
+  {
     id: 'format:para-num-shape',
     opensDialog: true,
     label: t('command.format.paraNumShape.label'),

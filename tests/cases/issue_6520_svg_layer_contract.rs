@@ -770,8 +770,22 @@ fn raw_svg_placeholder_and_explicit_text_visual_ops_are_serialized() {
             PaintOp::text_decoration(bounds, underline, TextDecorationKind::Underline),
         ],
     );
+    // 문단부호만 켜면 문단 끝(↵)만 보이고 띄어쓰기 표시(∨)는 보이지 않는다.
+    let para_only =
+        PageLayerTree::new(120.0, 80.0, root.clone()).with_output_options(LayerOutputOptions {
+            show_paragraph_marks: true,
+            ..Default::default()
+        });
+    let mut para_renderer = SvgLayerRenderer::new();
+    para_renderer.render_page(&para_only).unwrap();
+    let para_svg = para_renderer.output();
+    assert!(para_svg.contains('\u{21B5}'), "{para_svg}");
+    assert!(!para_svg.contains('∨'), "{para_svg}");
+
+    // 조판부호를 켜면 띄어쓰기 표시(∨)까지 보인다.
     let tree = PageLayerTree::new(120.0, 80.0, root).with_output_options(LayerOutputOptions {
         show_paragraph_marks: true,
+        show_control_codes: true,
         ..Default::default()
     });
     let mut renderer = SvgLayerRenderer::new();

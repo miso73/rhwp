@@ -353,20 +353,96 @@ export class Toolbar {
     });
   }
 
-  /** 글자색 피커 이벤트 */
+  /** 글자색 팔레트 설정 (iPad 는 숨은 input[type=color] 의 프로그램 click 으로 피커가 열리지 않으므로
+   *  형광펜과 같은 탭 가능한 팔레트를 쓴다. "다른 색..." 은 실제 color input 을 버튼 위에 겹쳐
+   *  사용자가 직접 탭하게 해 iOS 에서도 시스템 색 선택기가 열린다.) */
   private setupColorPicker(): void {
-    // 선택은 mousedown에서 보존하고, 키보드도 발생시키는 click에서 활성화한다.
+    const PALETTE = [
+      ['#000000', '#404040', '#808080', '#a6a6a6', '#d9d9d9', '#ffffff', '#1f3864'],
+      ['#ff0000', '#ff8000', '#ffc000', '#00b050', '#00b0f0', '#0070c0', '#7030a0'],
+      ['#c00000', '#c55a11', '#bf8f00', '#548235', '#2e75b6', '#1f4e79', '#5b2c6f'],
+      ['#ff9999', '#ffcc99', '#ffe699', '#a9d08e', '#9dc3e6', '#8faadc', '#c9a0dc'],
+    ];
+    const dropdown = this.container.querySelector('#text-color-dropdown') as HTMLElement | null;
+    const palette = this.container.querySelector('#text-color-palette') as HTMLElement | null;
+    if (!dropdown || !palette) return;
+
+    const apply = (color: string) => {
+      this.colorBar.style.background = color;
+      this.colorPicker.value = color;
+      this.eventBus.emit('format-char', { textColor: color } as CharProperties);
+      dropdown.classList.remove('open');
+    };
+
+    // 액션 행: 검정(기본) / 다른 색...
+    const actRow = document.createElement('div');
+    actRow.className = 'sb-hl-palette-actions';
+    const btnAuto = document.createElement('button');
+    btnAuto.type = 'button';
+    btnAuto.textContent = '검정(기본)';
+    btnAuto.addEventListener('mousedown', (e) => e.preventDefault());
+    btnAuto.addEventListener('click', () => apply('#000000'));
+    const otherWrap = document.createElement('span');
+    otherWrap.className = 'sb-tc-other';
+    const btnOther = document.createElement('button');
+    btnOther.type = 'button';
+    btnOther.tabIndex = -1;
+    btnOther.textContent = t('dialog.toolbar.btnOther.text');
+    otherWrap.appendChild(btnOther);
+    // 기존 숨은 color input 을 "다른 색..." 위로 옮겨 직접 탭 대상으로 만든다.
+    this.colorPicker.removeAttribute('style');
+    this.colorPicker.classList.add('sb-tc-other-input');
+    otherWrap.appendChild(this.colorPicker);
+    actRow.appendChild(btnAuto);
+    actRow.appendChild(otherWrap);
+
+    for (const row of PALETTE) {
+      const rowEl = document.createElement('div');
+      rowEl.className = 'sb-hl-palette-row';
+      for (const color of row) {
+        const swatch = document.createElement('div');
+        swatch.className = 'sb-hl-swatch';
+        swatch.style.background = color;
+        swatch.title = color;
+        swatch.dataset.color = color;
+        swatch.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          apply(color);
+        });
+        rowEl.appendChild(swatch);
+      }
+      palette.appendChild(rowEl);
+    }
+    palette.appendChild(actRow);
+
+    // 선택(블록)은 mousedown 에서 보존하고, click 으로 팔레트를 연다.
     this.btnTextColor.addEventListener('mousedown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
     });
     this.btnTextColor.addEventListener('click', () => {
-      this.colorPicker.click();
+      this.highlightDropdown.classList.remove('open');
+      dropdown.classList.toggle('open');
     });
 
     this.colorPicker.addEventListener('input', () => {
       const color = this.colorPicker.value;
       this.colorBar.style.background = color;
       this.eventBus.emit('format-char', { textColor: color } as CharProperties);
+    });
+    this.colorPicker.addEventListener('change', () => {
+      dropdown.classList.remove('open');
+    });
+
+    dropdown.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !dropdown.classList.contains('open')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dropdown.classList.remove('open');
+      this.btnTextColor.focus();
+    });
+    document.addEventListener('mousedown', (e) => {
+      if (!dropdown.contains(e.target as Node)) dropdown.classList.remove('open');
     });
   }
 
@@ -454,6 +530,7 @@ export class Toolbar {
         this.eventBus.emit('highlight-pen-exit');
         return;
       }
+      this.container.querySelector('#text-color-dropdown')?.classList.remove('open');
       this.highlightDropdown.classList.toggle('open');
     });
 
@@ -515,43 +592,65 @@ export class Toolbar {
     ];
 
     let popup: HTMLDivElement | null = null;
+    // 바깥 탭으로 닫기. 팝업을 닫을 때마다 반드시 해제한다 — 예전에는 항목 선택으로 닫으면
+    // 이 리스너가 남아, 다음 버튼 탭(대상이 버튼 안의 글자 span)에서 새 팝업을 곧바로 닫아
+    // "한 번만 되고 다음부터 안 되는" 증상이 생겼다.
+    const onOutside = (e: MouseEvent) => {
+      if (popup && !popup.contains(e.target as Node) && !btn.contains(e.target as Node)) {
+        closePopup();
+      }
+    };
+    const closePopup = () => {
+      popup?.remove();
+      popup = null;
+      document.removeEventListener('mousedown', onOutside, true);
+    };
     const showPopup = () => {
-      if (popup) { popup.remove(); popup = null; return; }
+      if (popup) { closePopup(); return; }
       popup = document.createElement('div');
       popup.className = 'bullet-popup';
       popup.style.cssText = 'position:absolute;z-index:1000;background:var(--color-surface);border:1px solid var(--color-border);border-radius:3px;box-shadow:var(--shadow-dropdown);padding:4px;display:grid;grid-template-columns:repeat(6,1fr);gap:2px;color:var(--color-text);';
       const rect = btn.getBoundingClientRect();
-      popup.style.left = `${rect.left}px`;
-      popup.style.top = `${rect.bottom + 2}px`;
+      popup.style.left = `${rect.left + window.scrollX}px`;
+      popup.style.top = `${rect.bottom + window.scrollY + 2}px`;
+      const big = document.documentElement.classList.contains('rhwp-ios');
+      const cellSize = big ? 40 : 28;
       for (const ch of BULLETS) {
         const cell = document.createElement('button');
         cell.type = 'button';
-        cell.style.cssText = 'width:28px;height:28px;border:1px solid var(--color-border);border-radius:2px;background:var(--color-surface);color:var(--color-text);cursor:pointer;font-size:16px;display:flex;align-items:center;justify-content:center;color-scheme:inherit;';
+        cell.style.cssText = `width:${cellSize}px;height:${cellSize}px;border:1px solid var(--color-border);border-radius:2px;background:var(--color-surface);color:var(--color-text);cursor:pointer;font-size:${big ? 20 : 16}px;display:flex;align-items:center;justify-content:center;color-scheme:inherit;`;
         cell.textContent = ch;
         cell.title = ch;
         cell.addEventListener('mousedown', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          popup?.remove();
-          popup = null;
+          closePopup();
           this.dispatcher.dispatch('format:apply-bullet', { bulletChar: ch });
         });
         cell.addEventListener('mouseenter', () => { cell.style.background = 'var(--color-accent-bg)'; });
         cell.addEventListener('mouseleave', () => { cell.style.background = 'var(--color-surface)'; });
         popup.appendChild(cell);
       }
+      // 글머리표 없애기
+      const none = document.createElement('button');
+      none.type = 'button';
+      none.className = 'bullet-popup-none';
+      none.textContent = '글머리표 없음';
+      none.style.cssText = `grid-column:1 / -1;height:${big ? 36 : 26}px;margin-top:2px;border:1px solid var(--color-border);border-radius:2px;background:var(--color-surface);color:var(--color-text);cursor:pointer;font-size:${big ? 14 : 12}px;`;
+      none.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closePopup();
+        this.dispatcher.dispatch('format:clear-bullet');
+      });
+      popup.appendChild(none);
       document.body.appendChild(popup);
-      const close = (e: MouseEvent) => {
-        if (popup && !popup.contains(e.target as Node) && e.target !== btn) {
-          popup.remove(); popup = null;
-          document.removeEventListener('mousedown', close);
-        }
-      };
-      setTimeout(() => document.addEventListener('mousedown', close), 0);
+      setTimeout(() => { if (popup) document.addEventListener('mousedown', onOutside, true); }, 0);
     };
 
     btn.addEventListener('mousedown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       showPopup();
     });
   }

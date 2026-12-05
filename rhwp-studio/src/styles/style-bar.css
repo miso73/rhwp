@@ -589,6 +589,26 @@
   border: none;
   padding: 0;
 }
+/* 글자색 팔레트: "다른 색..." 위에 실제 color input 을 겹쳐 직접 탭하게 한다 */
+.sb-tc-other { position: relative; flex: 1; display: flex; }
+.sb-tc-other > button { flex: 1; }
+#text-color-picker.sb-tc-other-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  top: 0;
+  opacity: 0.011;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+#text-color-dropdown.open .sb-hl-palette { display: block; }
+.sb-tc-palette { min-width: 120px; }
+/* iPad: 손가락으로 고를 수 있게 색 칸을 키운다 */
+html.rhwp-ios .sb-hl-swatch { width: 28px; height: 28px; }
+html.rhwp-ios .sb-hl-palette-row { gap: 3px; margin-bottom: 3px; }
+html.rhwp-ios .sb-hl-palette-actions button { padding: 8px 6px; font-size: 14px; }
 
 /* 형광펜 */
 /* 연속 형광펜 모드: 본문 위 커서를 선택한 색의 형광펜 모양으로 (input-handler 가 변수 설정) */

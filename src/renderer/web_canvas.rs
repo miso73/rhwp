@@ -1162,7 +1162,8 @@ impl WebCanvasRenderer {
                 self.ctx
                     .set_font(&format!("{:.3}px sans-serif", mark_font_size));
                 for (i, c) in run.text.chars().enumerate() {
-                    if c == ' ' {
+                    // 띄어쓰기 표시(∨)는 조판부호를 켰을 때만 — 문단부호만 켜면 ↵/→ 만 보인다
+                    if c == ' ' && self.show_control_codes {
                         let cx = bbox.x + origin(i);
                         let next_x = if i + 1 < char_positions.len() {
                             cx + char_positions[i + 1] - char_positions[i]

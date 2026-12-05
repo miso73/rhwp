@@ -780,6 +780,15 @@ export const fileCommands: CommandDef[] = [
     },
   },
   {
+    // 문서 닫기 — 저장 안 된 변경은 먼저 묻고, 프로그램은 그대로 둔 채 빈 새 문서로 돌아간다.
+    id: 'file:close-doc',
+    label: '문서 닫기',
+    canExecute: (ctx) => ctx.hasDocument,
+    execute(services) {
+      services.eventBus.emit('close-document');
+    },
+  },
+  {
     id: 'file:open',
     label: t('command.file.open.label'),
     execute: openFileViaPicker,

@@ -93,7 +93,8 @@ pub(super) fn draw(
                 .unwrap_or_else(|| char_positions.get(index).copied().unwrap_or(0.0))
         };
         for (index, ch) in text.chars().enumerate() {
-            if ch == ' ' {
+            // 띄어쓰기 표시(∨)는 조판부호를 켰을 때만
+            if ch == ' ' && output_options.show_control_codes {
                 let x = bbox.x + origin(index);
                 let next_x = if index + 1 < char_positions.len() {
                     x + char_positions[index + 1] - char_positions[index]

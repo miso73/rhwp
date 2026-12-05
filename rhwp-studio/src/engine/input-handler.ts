@@ -6320,6 +6320,19 @@ export class InputHandler {
     }
   }
 
+  /** 글머리표 해제 (팝업의 "글머리표 없음") — 글머리표 문단만 번호 없음으로 되돌린다 */
+  clearBullet(): void {
+    try {
+      const props = this.getParaProperties();
+      if (props.headType === 'Bullet') {
+        this.applyParaFormat({ headType: 'None' } as Partial<import('@/core/types').ParaProperties>);
+      }
+      this.focusTextarea();
+    } catch (err) {
+      console.warn('[InputHandler] clearBullet 실패:', err);
+    }
+  }
+
   /** 글머리표 적용 (팝업에서 선택한 문자, 토글 없이 항상 적용) */
   applyBullet(bulletChar: string): void {
     try {
