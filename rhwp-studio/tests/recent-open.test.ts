@@ -92,5 +92,20 @@ test('메타-only 항목(핸들 없음)은 파일 재선택을 유도한다', as
   assert.equal(reopenCalled, 1, '파일 재선택 대화상자를 연다');
   assert.equal(calls.opened.length, 0, '핸들이 없으므로 자동 open 이벤트는 없다');
   assert.equal(calls.removed.length, 0, '메타-only 항목은 제거하지 않는다');
-  assert.match(calls.toasts[0] ?? '', /다시 선택/);
+  assert.match(calls.toasts[0] ?? "", /다시 열면/);
+});
+
+test('[iPad 수정판] 핸들 없이 사본이 있는 항목은 사본으로 바로 연다', async () => {
+  const { deps, calls } = makeDeps();
+  const entry: RecentDoc = {
+    id: 'r2', fileName: '설교.hwpx', sourceFormat: 'hwpx', openedAt: 2,
+    snapshot: new Uint8Array([7, 8, 9]),
+  };
+  let gotBytes: number[] = [];
+  deps.emitOpen = (p) => { calls.opened.push(p.fileName); gotBytes = Array.from(p.bytes); };
+  const result = await openRecentEntry(entry, deps);
+  assert.equal(result, 'opened');
+  assert.deepEqual(calls.opened, ['설교.hwpx']);
+  assert.deepEqual(gotBytes, [7, 8, 9]);
+  assert.equal(calls.toasts.length, 0);
 });

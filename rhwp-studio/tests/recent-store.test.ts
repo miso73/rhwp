@@ -109,3 +109,19 @@ test('removeRecentDoc / clearRecentDocs', async () => {
   await clearRecentDocs();
   assert.equal((await listRecentDocs()).length, 0);
 });
+
+test('[iPad 수정판] 핸들이 없으면 넘겨받은 사본을 보관하고, 핸들이 있으면 보관하지 않는다', async () => {
+  await clearRecentDocs();
+  const bytes = new Uint8Array([1, 2, 3, 4]);
+  await addRecentDoc({ fileName: '설교.hwpx', sourceFormat: 'hwpx', handle: null, snapshot: bytes });
+  await addRecentDoc({ fileName: '핸들.hwp', sourceFormat: 'hwp', handle: makeHandle('핸들.hwp'), snapshot: bytes });
+  const docs = await listRecentDocs();
+  const ipad = docs.find((d) => d.fileName === '설교.hwpx');
+  const desk = docs.find((d) => d.fileName === '핸들.hwp');
+  assert.deepEqual(Array.from(ipad?.snapshot ?? []), [1, 2, 3, 4]);
+  assert.equal(desk?.snapshot, undefined, '핸들이 있으면 라이브 파일로 열므로 사본을 두지 않는다');
+  bytes[0] = 9;
+  assert.equal(ipad?.snapshot?.[0], 1, '사본은 원본 배열과 분리된 복사본이다');
+  await clearRecentDocs();
+  assert.equal((await listRecentDocs()).length, 0, '목록 지우기로 사본도 함께 지워진다');
+});

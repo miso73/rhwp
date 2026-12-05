@@ -38,7 +38,16 @@ export interface RecentDoc {
    * (`handle` 미존재), 이 경우 자동 재열기는 불가하고 목록/이력 표시에만 쓰인다.
    */
   handle?: FileSystemFileHandleLike;
+  /**
+   * [iPad 수정판] 핸들이 없는 환경(아이패드 홈 화면 앱 등)에서 다시 열기 위한 문서 사본.
+   * 핸들이 없을 때만, {@link MAX_SNAPSHOT_BYTES} 이하일 때만 기기 안(IndexedDB)에 보관한다.
+   * 최근 문서 목록 지우기·항목 제거 때 함께 지워진다.
+   */
+  snapshot?: Uint8Array;
 }
+
+/** [iPad 수정판] 최근 문서 사본 한 개의 상한 (설교 원고는 보통 수십~수백 KB). */
+export const MAX_SNAPSHOT_BYTES = 25 * 1024 * 1024;
 
 /** addRecentDoc 입력 (id/openedAt는 내부 생성) */
 export interface RecentDocInput {
@@ -49,6 +58,8 @@ export interface RecentDocInput {
    * 남기며 자동 재열기는 불가하다. 핸들이 있으면 라이브 파일 재열기가 가능하다.
    */
   handle?: FileSystemFileHandleLike | null;
+  /** [iPad 수정판] 핸들이 없을 때 다시 열기용 사본. 핸들이 있거나 너무 크면 무시한다. */
+  snapshot?: Uint8Array | null;
 }
 
 const memory = new Map<string, RecentDoc>();
@@ -150,6 +161,9 @@ export async function addRecentDoc(input: RecentDocInput): Promise<void> {
     sourceFormat: input.sourceFormat,
     openedAt: Date.now(),
     ...(input.handle ? { handle: input.handle } : {}),
+    ...(!input.handle && input.snapshot && input.snapshot.byteLength > 0
+      && input.snapshot.byteLength <= MAX_SNAPSHOT_BYTES
+      ? { snapshot: input.snapshot.slice() } : {}),
   };
 
   await withDb(

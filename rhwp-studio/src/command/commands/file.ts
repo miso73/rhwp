@@ -613,7 +613,10 @@ function showSavePanel(services: CommandServices, mode: 'save' | 'save-as'): Pro
               publishSaveProtection(services, protectedFile, cipher, generation);
               services.wasm.currentFileHandle = null;
               services.wasm.fileName = fileName;
-              void addRecentDoc({ fileName, sourceFormat: format as SaveFormat, handle: null }).catch(() => undefined);
+              // 다시 열 수 있게 저장한 내용의 사본을 최근 문서에 함께 기록한다(아이패드).
+              void payload.blob.arrayBuffer()
+                .then((buf) => addRecentDoc({ fileName, sourceFormat: format as SaveFormat, handle: null, snapshot: new Uint8Array(buf) }))
+                .catch(() => undefined);
               services.refreshDocumentStatus();
               services.wasm.requiresPasswordForSave = protectedFile;
               services.documentState.markClean(mode);

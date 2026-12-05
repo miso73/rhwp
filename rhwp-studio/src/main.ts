@@ -2062,6 +2062,8 @@ async function loadBytes(
           fileName: wasm.fileName,
           sourceFormat: wasm.getSourceFormat(),
           handle: fileHandle,
+          // [iPad 수정판] 핸들이 없으면(아이패드) 다시 열 수 있게 사본을 함께 기록한다.
+          snapshot: fileHandle ? null : data,
         }).catch((err) => console.warn('[recent] 최근 문서 기록 실패:', err));
       }
 

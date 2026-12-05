@@ -20,7 +20,7 @@ export interface OpenRecentDeps {
   emitOpen: (payload: {
     bytes: Uint8Array;
     fileName: string;
-    fileHandle: FileSystemFileHandleLike;
+    fileHandle?: FileSystemFileHandleLike | null;
   }) => void;
   /**
    * 메타-only 항목(핸들 없음) 재열기 요청 — 파일 선택 대화상자를 다시 연다.
@@ -35,11 +35,17 @@ export async function openRecentEntry(
   entry: RecentDoc,
   deps: OpenRecentDeps,
 ): Promise<OpenRecentResult> {
-  // 메타-only 항목: 라이브 핸들이 없어 자동 재열기 불가 → 파일 다시 선택 유도.
+  // [iPad 수정판] 핸들이 없는 환경(아이패드)에서는 기기에 보관한 사본으로 바로 연다.
+  if (!entry.handle && entry.snapshot && entry.snapshot.byteLength > 0) {
+    deps.emitOpen({ bytes: entry.snapshot.slice(), fileName: entry.fileName, fileHandle: null });
+    return 'opened';
+  }
+
+  // 메타-only 항목: 라이브 핸들도 사본도 없어 자동 재열기 불가 → 파일 다시 선택 유도.
   if (!entry.handle) {
     deps.toast(
-      `"${entry.fileName}"은(는) 핸들 없이 열려 자동 재열기가 불가합니다. 파일을 다시 선택하세요.`,
-      4000,
+      `"${entry.fileName}"은(는) 이전 방식으로 기록되어 바로 열 수 없습니다. 파일을 한 번 다시 열면 다음부터는 최근 문서에서 바로 열립니다.`,
+      5000,
     );
     deps.requestReopen?.();
     return 'needs-pick';
