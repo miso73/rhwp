@@ -1323,6 +1323,7 @@ function setupZoomControls(): void {
         return null;
       }
     },
+    setHorizontalLock: (fn) => { canvasView?.getViewportManager().setHorizontalLock(fn); },
     onZoomChanged: (cb) => { eventBus.on('zoom-level-display', () => cb()); },
     getBodyScrollLeft: () => {
       // 지금 화면 가운데 쪽의 본문 왼쪽 끝이 놓인 가로 스크롤 좌표(레이아웃에서 바로 계산).
@@ -1348,6 +1349,7 @@ function setupZoomControls(): void {
   // iPad 하드웨어 키보드의 Ctrl+C/X/V(사파리는 ⌘ 조합에만 복사·붙이기를 일으킨다).
   installIosClipboardKeys({
     getInputHandler: () => inputHandler,
+    dispatch: (cmd) => { dispatcher.dispatch(cmd); },
     toast: (text, ms) => showMacroToast({ message: text, durationMs: ms ?? 2500 }),
   });
   installMacros({

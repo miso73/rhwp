@@ -725,6 +725,7 @@ export function onInput(this: any, e?: InputEvent): void {
     // 기준 텍스트(_iosBaseText)로 남기고 그 뒤에 새로 끼워진 부분만 세션 텍스트로 쓴다.
     if (this._iosAnchor && this._iosExpectedCaretKey !== null
       && iosCaretKey.call(this) !== this._iosExpectedCaretKey) {
+      commitIosInputSession.call(this);
       this._iosBaseText = this._iosPrevText ?? '';
       this._iosAnchor = null;
       this._iosLength = 0;
@@ -764,6 +765,7 @@ export function onInput(this: any, e?: InputEvent): void {
 
     this.replaceTextAtRaw(this._iosAnchor, this._iosLength, text);
     this._iosLength = charCount(text);
+    this._iosSessionText = text;
 
     const boundaryHandled = this.consumeRawTextMutationBeforeCursor();
     this._iosRequiresFullRefresh = this._iosRequiresFullRefresh || boundaryHandled;
@@ -992,4 +994,49 @@ export function deleteTextAt(this: any, pos: DocumentPosition, count: number): T
     return NO_TEXT_MUTATION_EFFECTS;
   }
   return deleteTextWithMutationEffects(this.wasm, pos, count);
+}
+
+
+/**
+ * [#9804 후속] iOS 폴백 입력 세션을 되돌리기 기록으로 남긴다.
+ *
+ * iOS 폴백은 세션 동안 앵커 뒤 글자를 거울 내용으로 계속 바꿔 끼우기만 하고(replaceTextAtRaw)
+ * 되돌리기 기록을 남기지 않아, 아이패드에서 친 글은 Ctrl+Z·⌘Z 로 되돌릴 수 없었다.
+ * 세션이 끝날 때(캐럿 이동·다른 편집·되돌리기 직전) 세션 글 전체를 '넣기' 한 단계로 기록한다
+ * — 글은 이미 문서에 있으므로 실행 없이 기록만 한다(조합 입력 기록과 같은 방식).
+ * 기록 뒤에는 세션을 닫고, 지금 거울 내용을 다음 세션의 기준 텍스트로 둔다(입력칸은 비우지 않는다).
+ */
+export function commitIosInputSession(this: any): void {
+  if (!this._isIOS || !this._iosAnchor) return;
+  const anchor = this._iosAnchor;
+  const text: string = this._iosSessionText || '';
+  const length: number = this._iosLength;
+  // 먼저 세션을 닫는다 — 아래 기록(executeOperation)이 다시 이 함수를 부르지 않게.
+  this._iosAnchor = null;
+  this._iosLength = 0;
+  this._iosSessionText = '';
+  this._iosBaseText = this._iosPrevText ?? '';
+  this._iosExpectedCaretKey = null;
+  if (!text || length === 0 || charCount(text) !== length) return;
+  try {
+    if (this.cursor.isInHeaderFooter()) {
+      const target = {
+        sectionIdx: this.cursor.hfSectionIdx,
+        isHeader: this.cursor.headerFooterMode === 'header',
+        applyTo: this.cursor.hfApplyTo,
+        previewPage: this.cursor.hfPreviewPage,
+      };
+      this.executeOperation({ kind: 'record', command: new InsertTextInHeaderFooterCommand(target, this.cursor.hfParaIdx, anchor.charOffset, text) });
+    } else if (this.cursor.isInFootnote()) {
+      const target = {
+        sectionIdx: this.cursor.fnSectionIdx, paraIdx: this.cursor.fnParaIdx, controlIdx: this.cursor.fnControlIdx,
+        footnoteIndex: this.cursor.fnFootnoteIndex, pageNum: this.cursor.fnPageNum,
+      };
+      this.executeOperation({ kind: 'record', command: new InsertTextInFootnoteCommand(target, this.cursor.fnInnerParaIdx, anchor.charOffset, text) });
+    } else {
+      this.executeOperation({ kind: 'record', command: new InsertTextCommand(anchor, text) });
+    }
+  } catch (err) {
+    console.warn('[InputHandler] iOS 입력 되돌리기 기록 실패:', err);
+  }
 }

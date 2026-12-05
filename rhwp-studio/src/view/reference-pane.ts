@@ -32,6 +32,8 @@ export interface ReferenceHost {
   getBodyScrollLeft(): number | null;
   /** 편집 화면 배율이 바뀔 때마다 부른다(핀치·배율 막대·맞춤 단추 포함). */
   onZoomChanged?(cb: () => void): void;
+  /** 편집 화면의 가로 스크롤을 잠근다(null 이면 풂). */
+  setHorizontalLock?(fn: (() => number | null) | null): void;
   /** 편집 문서의 캐럿 자리에 글을 넣는다(붙이기와 같은 경로·되돌리기 가능). */
   insertText(text: string): void;
 }
@@ -102,7 +104,7 @@ html.rhwp-ios.rhwp-standalone #rhwp-ref-pane { top: calc(env(safe-area-inset-top
   color: #555; font: 700 18px/64px system-ui, sans-serif; text-align: center; }
 #rhwp-ref-pane .rp-grip.dragging::after { background: #1463ff; color: #fff; border-color: #1463ff; }
 /* 본문 맞춤: 쪽 여백을 화면 밖으로 두고 본문만 꽉 차게 — 옆으로 밀리지 않게 가로 스크롤은 막는다 */
-html.rhwp-ref-open.rhwp-body-fit #scroll-container { overflow-x: hidden !important; }
+html.rhwp-ref-open.rhwp-body-fit #scroll-container { overflow-x: hidden !important; overscroll-behavior-x: none; touch-action: pan-y pinch-zoom; }
 #rhwp-ref-pane .rp-empty { color: #666; padding: 20px; line-height: 1.6; }
 `;
   document.head.appendChild(style);
@@ -194,7 +196,8 @@ function buildPane(): void {
       grip.removeEventListener('pointercancel', up);
       relayoutEditor();
       render();
-      scheduleBodyFit(120);
+      // 창 폭을 옮기면 늘 본문 맞춤으로 — 꺼져 있었어도 다시 켜서 편집 글자를 키운다.
+      enableBodyFit(120);
     };
     grip.addEventListener('pointermove', move);
     grip.addEventListener('pointerup', up);
@@ -227,6 +230,22 @@ function syncBodyFitBtn(): void {
   bodyFitBtn?.classList.toggle('on', bodyFit);
 }
 
+/** 본문 맞춤을 켜고(단추·저장 상태 포함) 맞춘다. */
+function enableBodyFit(ms = 0): void {
+  if (!current) return;
+  if (alignTimer) clearTimeout(alignTimer);
+  // 켜는 일은 실제로 맞출 때 한다 — 그 사이 다른 배율 변경이 맞춤을 꺼도 다시 켜지게.
+  alignTimer = setTimeout(() => {
+    alignTimer = null;
+    if (!bodyFit) {
+      bodyFit = true;
+      try { localStorage.setItem(BODYFIT_KEY, 'on'); } catch { /* 무시 */ }
+      syncBodyFitBtn();
+    }
+    applyBodyFit();
+  }, ms);
+}
+
 function scheduleBodyFit(ms: number): void {
   if (alignTimer) clearTimeout(alignTimer);
   alignTimer = setTimeout(() => { alignTimer = null; applyBodyFit(); }, ms);
@@ -248,6 +267,7 @@ function applyBodyFit(): void {
   const zoom = Math.max(0.3, Math.min(4, (sc.clientWidth - FIT_PAD * 2) / bodyW));
   installScrollGuard(sc);
   fitActive = false;
+  host.setHorizontalLock?.(null);
   fitZoom = zoom;
   fitWidth = sc.clientWidth;
   document.documentElement.classList.add('rhwp-body-fit');
@@ -257,6 +277,7 @@ function applyBodyFit(): void {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (!bodyFit || !current) return;
     fitActive = true;
+    host?.setHorizontalLock?.(() => (fitActive && bodyFit && current ? fitTarget() : null));
     keepFit(sc);
   }));
 }
@@ -271,12 +292,31 @@ function keepFit(sc: HTMLElement): void {
     fitActive = false;
     bodyFit = false;
     syncBodyFitBtn();
+    host?.setHorizontalLock?.(null);
     document.documentElement.classList.remove('rhwp-body-fit');
     return;
   }
   const target = fitTarget();
-  if (target !== null && Math.abs(sc.scrollLeft - target) > 1) sc.scrollLeft = target;
+  if (target === null || Math.abs(sc.scrollLeft - target) <= 2) return;
+  // 안전장치: 다른 무엇(사파리 자체 스크롤 등)이 계속 옆으로 밀면 되돌리기를 잠깐 멈췄다가
+  // 한 번만 맞춘다 — 서로 밀고 당기며 화면이 떨리는 일이 없게.
+  const now = performance.now();
+  if (now < fixPausedUntil) {
+    if (!fixRetryTimer) fixRetryTimer = setTimeout(() => { fixRetryTimer = null; keepFit(sc); }, fixPausedUntil - now + 20);
+    return;
+  }
+  fixTimes = fixTimes.filter((t) => now - t < 1000);
+  fixTimes.push(now);
+  if (fixTimes.length > 6) {
+    fixTimes = [];
+    fixPausedUntil = now + 1200;
+    return;
+  }
+  sc.scrollLeft = target;
 }
+let fixTimes: number[] = [];
+let fixPausedUntil = 0;
+let fixRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * 본문 맞춤 중 가로 위치를 지킨다. 손가락으로는 옆으로 못 밀게 막아 두었지만, iPad 사파리는
@@ -302,6 +342,7 @@ function installScrollGuard(sc: HTMLElement): void {
 
 function restoreZoom(): void {
   fitActive = false;
+  host?.setHorizontalLock?.(null);
   document.documentElement.classList.remove('rhwp-body-fit');
   if (savedZoom && host) host.setZoom(savedZoom.zoom, savedZoom.mode);
 }
@@ -535,6 +576,19 @@ export function isReferenceOpen(): boolean {
 export function installReferencePane(h: ReferenceHost): void {
   host = h;
   installClipboard();
+  // 나란히 보기 중의 '폭 맞춤'은 쪽 전체 폭이 아니라 본문 맞춤으로(글자가 너무 작아지지 않게).
+  document.addEventListener('click', (e) => {
+    if (!current) return;
+    const t = e.target as HTMLElement | null;
+    if (t?.closest?.('#sb-zoom-fit-width')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      enableBodyFit(0);
+    } else if (t?.closest?.('[data-cmd="view:zoom-fit-width"]')) {
+      // 메뉴 항목은 메뉴가 닫히도록 그대로 두고, 폭 맞춤 뒤에 본문 맞춤으로 바꾼다.
+      enableBodyFit(60);
+    }
+  }, true);
   const dropdown = document.querySelector('.menu-item[data-menu="file"] .menu-dropdown');
   if (dropdown && !dropdown.querySelector('#rhwp-ref-open-item')) {
     const item = document.createElement('div');

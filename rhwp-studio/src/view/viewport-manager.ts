@@ -361,8 +361,24 @@ export class ViewportManager {
     }
   }
 
+  /**
+   * 가로 위치 잠금(나란히 보기의 본문 맞춤). 잠금이 값을 주면 모든 가로 스크롤 요청을 그 값으로
+   * 바꾼다 — 캐럿 따라가기·배율 기준점 보정·휠이 본문 맞춤 위치와 서로 밀고 당기며 화면이 떨리지 않게.
+   */
+  private horizontalLock: (() => number | null) | null = null;
+
+  setHorizontalLock(fn: (() => number | null) | null): void {
+    this.horizontalLock = fn;
+  }
+
+  getHorizontalLock(): number | null {
+    return this.horizontalLock?.() ?? null;
+  }
+
   setScrollLeft(x: number): void {
     if (this.container) {
+      const locked = this.horizontalLock?.();
+      if (locked != null && Number.isFinite(locked)) x = locked;
       this.container.scrollLeft = x;
       this.scrollX = this.container.scrollLeft;
     }

@@ -254,12 +254,49 @@
   font-size: var(--font-size-sm);
 }
 
+.font-picker-listwrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
 .font-picker-list {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-  padding: 3px;
+  padding: 3px 18px 3px 3px;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
 }
+.font-picker-list::-webkit-scrollbar { display: none; }
+
+/* 늘 보이는 위아래 이동 막대(iPad 사파리는 스크롤 막대를 숨긴다) */
+.font-picker-track {
+  position: absolute;
+  top: 4px;
+  right: 3px;
+  bottom: 4px;
+  width: 12px;
+  border-radius: 6px;
+  background: var(--ui-surface-muted, #eef0f3);
+  touch-action: none;
+}
+.font-picker-track.hidden { display: none; }
+.font-picker-thumb {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  top: 0;
+  min-height: 28px;
+  border-radius: 4px;
+  background: #9aa3b0;
+  cursor: grab;
+  touch-action: none;
+}
+.font-picker-thumb:hover,
+.font-picker-thumb.dragging { background: #6b7585; }
 
 .font-picker-option {
   display: block;
@@ -281,6 +318,10 @@
 .font-picker-option:hover,
 .font-picker-option[aria-selected="true"] {
   background: var(--ui-hover-strong);
+}
+.font-picker-option.kbd-active {
+  background: #dce7ff;
+  box-shadow: inset 0 0 0 1.5px #1463ff;
 }
 
 .font-picker-empty {

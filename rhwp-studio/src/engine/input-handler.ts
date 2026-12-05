@@ -571,6 +571,8 @@ export class InputHandler {
   private _iosAnchor: DocumentPosition | null = null;
   private _iosBeforePageIndex: number | undefined = undefined;
   private _iosLength = 0;
+  /** [#9804 후속] 지금 iOS 입력 세션이 앵커 뒤에 넣은 글(되돌리기 기록용) */
+  _iosSessionText = '';
   private _iosPrevText = '';
   /** [#9804] 새 세션이 시작될 때 contentEditable 에 이미 있던 텍스트. 새 입력은 이 텍스트에 끼워진 부분이다. */
   _iosBaseText = '';
@@ -657,6 +659,7 @@ export class InputHandler {
         moveCaretTo: (sec, para, offset) => this.moveCaretByIosTrackpad(sec, para, offset),
         onMirrored: (content) => {
           // 거울을 새로 깔면 입력 세션도 새로 시작한다(기준 텍스트 = 거울 내용).
+          this.commitIosInputSession();
           this._iosBaseText = content;
           this._iosAnchor = null;
           this._iosLength = 0;
@@ -3077,6 +3080,7 @@ export class InputHandler {
 
   /** Undo 처리 */
   private handleUndo(): void {
+    this.commitIosInputSession();
     this.withCommandErrorBoundary('undo', () => {
       this.flushDeferredPaginationIfNeeded('before-undo', false);
       let newPos: DocumentPosition | null;
@@ -3099,6 +3103,7 @@ export class InputHandler {
 
   /** Redo 처리 */
   private handleRedo(): void {
+    this.commitIosInputSession();
     this.withCommandErrorBoundary('redo', () => {
       this.flushDeferredPaginationIfNeeded('before-redo', false);
       let newPos: DocumentPosition | null;
@@ -3360,6 +3365,8 @@ export class InputHandler {
   }
 
   executeOperation(desc: OperationDescriptor): void {
+    // [#9804 후속] 아직 기록 안 된 iOS 입력 세션이 있으면 먼저 기록해 되돌리기 순서를 지킨다.
+    if (this._iosAnchor) this.commitIosInputSession();
     this.withCommandErrorBoundary(desc.kind === 'snapshot' ? desc.operationType : desc.command.type, () => {
       if (!this.isOperationAllowedInEditMode(desc)) {
         if (!this.commandErrors) return;
@@ -3586,6 +3593,7 @@ export class InputHandler {
    */
   private moveCaretByIosTrackpad(sec: number, para: number, offset: number): void {
     if (!this.active) return;
+    this.commitIosInputSession();
     this._iosBaseText = this.textarea.value;
     this._iosAnchor = null;
     this._iosLength = 0;
@@ -3604,6 +3612,7 @@ export class InputHandler {
    */
   resetIosInputSession(): void {
     if (!this._isIOS) return;
+    this.commitIosInputSession();
     if (this._iosInputTimer) {
       clearTimeout(this._iosInputTimer);
       this._iosInputTimer = null;
@@ -4623,10 +4632,12 @@ export class InputHandler {
       this.container.scrollTop = caretDocY + caretHeight - viewHeight + margin;
     }
 
+    // 가로 위치가 잠겨 있으면(나란히 보기 본문 맞춤) 가로로는 따라가지 않는다.
+    if (this.viewportManager.getHorizontalLock?.() != null) return;
     if (caretDocX < scrollLeft + margin) {
-      this.container.scrollLeft = Math.max(0, caretDocX - margin);
+      this.viewportManager.setScrollLeft(Math.max(0, caretDocX - margin));
     } else if (caretDocX > scrollLeft + viewWidth - margin) {
-      this.container.scrollLeft = caretDocX - viewWidth + margin;
+      this.viewportManager.setScrollLeft(caretDocX - viewWidth + margin);
     }
   }
 
@@ -5746,7 +5757,15 @@ export class InputHandler {
   }
 
   /** Undo 가능한가? */
-  canUndo(): boolean { return this.history.canUndo(); }
+  canUndo(): boolean {
+    // [#9804 후속] 아이패드에서 치는 중인(아직 기록 전) 글도 되돌릴 수 있다.
+    return this.history.canUndo() || (this._isIOS && !!this._iosAnchor && this._iosLength > 0);
+  }
+
+  /** [#9804 후속] iOS 입력 세션을 되돌리기 기록으로 남기고 닫는다. */
+  commitIosInputSession(): void {
+    _text.commitIosInputSession.call(this);
+  }
 
   /** Redo 가능한가? */
   canRedo(): boolean { return this.history.canRedo(); }

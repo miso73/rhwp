@@ -17,9 +17,9 @@ export interface ShortcutDef {
 /** 기본 단축키 → 커맨드 ID 매핑 */
 export const defaultShortcuts: [ShortcutDef, string][] = [
   // 편집
-  [{ key: 'z', ctrl: true }, 'edit:undo'],
-  [{ key: 'z', ctrl: true, shift: true }, 'edit:redo'],
-  [{ key: 'y', ctrl: true }, 'edit:redo'],
+  [{ key: 'z', code: 'KeyZ', ctrl: true }, 'edit:undo'],
+  [{ key: 'z', code: 'KeyZ', ctrl: true, shift: true }, 'edit:redo'],
+  [{ key: 'y', code: 'KeyY', ctrl: true }, 'edit:redo'],
   // 한글 IME에서는 e.key가 'ㅁ' 또는 조합 중 'Process'가 되므로 물리 KeyA로 보정한다.
   [{ key: 'a', code: 'KeyA', ctrl: true }, 'edit:select-all'],
 

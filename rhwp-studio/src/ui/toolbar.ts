@@ -65,6 +65,8 @@ export class Toolbar {
   private fontMenuCategory: FontMenuCategory = 'document';
   private fontMenuDocumentFonts: string[] = [];
   private fontMenuCleanup: (() => void) | null = null;
+  /** 글꼴 메뉴에서 화살표 키로 고른 항목 번호(-1: 없음) */
+  private fontMenuActive = -1;
   /** 마지막으로 받은 fontFamilies (언어별 7개 배열) */
   private lastFontFamilies?: string[];
 
@@ -818,12 +820,27 @@ export class Toolbar {
     list.className = 'font-picker-list';
     list.dataset.role = 'list';
     list.setAttribute('role', 'listbox');
-    content.append(heading, list);
+    // iPad 사파리는 스크롤 막대를 숨기므로 늘 보이는 위아래 이동 막대를 따로 단다.
+    const listWrap = document.createElement('div');
+    listWrap.className = 'font-picker-listwrap';
+    const track = document.createElement('div');
+    track.className = 'font-picker-track';
+    track.dataset.role = 'track';
+    const thumb = document.createElement('div');
+    thumb.className = 'font-picker-thumb';
+    track.appendChild(thumb);
+    listWrap.append(list, track);
+    content.append(heading, listWrap);
     menu.append(categories, content);
+    this.setupFontMenuScroll(list, track, thumb);
 
     const rect = this.fontName.getBoundingClientRect();
+    const top = rect.bottom + 2;
+    // 화면 아래 끝까지 쓰도록 높이를 넉넉히(최대 560px) — 글꼴이 많아도 한눈에 더 보이게.
+    const height = Math.max(240, Math.min(560, window.innerHeight - top - 8));
     menu.style.left = `${Math.max(4, Math.min(rect.left, window.innerWidth - 510))}px`;
-    menu.style.top = `${Math.min(rect.bottom + 2, window.innerHeight - 360)}px`;
+    menu.style.top = `${Math.min(top, window.innerHeight - height - 4)}px`;
+    menu.style.height = `${height}px`;
     document.body.appendChild(menu);
     this.fontMenu = menu;
     this.fontName.setAttribute('aria-expanded', 'true');
@@ -835,7 +852,12 @@ export class Toolbar {
       this.closeFontMenu();
     };
     const closeOnKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') this.closeFontMenu();
+      if (event.key === 'Escape') { this.closeFontMenu(); return; }
+      // 화살표·Page·Home/End·Enter 로 목록을 움직이고 고른다(편집 화면 캐럿은 움직이지 않게 가로챈다).
+      if (this.handleFontMenuKey(event)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
     };
     document.addEventListener('pointerdown', closeOnPointerDown, true);
     window.addEventListener('keydown', closeOnKeyDown, true);
@@ -884,11 +906,138 @@ export class Toolbar {
         button.setAttribute('aria-selected', String(entry.value === this.fontName.value));
         button.textContent = entry.label;
         button.title = entry.label;
+        button.dataset.value = entry.value;
         button.addEventListener('click', () => this.selectFontMenuEntry(entry.value));
         fragment.appendChild(button);
       }
     }
     list.replaceChildren(fragment);
+    // 처음 열거나 범주를 바꾸면 지금 글꼴을 가리키고 화면 안으로 가져온다.
+    const options = list.querySelectorAll<HTMLElement>('.font-picker-option');
+    this.fontMenuActive = Array.from(options).findIndex(o => o.getAttribute('aria-selected') === 'true');
+    list.scrollTop = 0;
+    if (this.fontMenuActive >= 0) this.revealFontOption(list, options[this.fontMenuActive], true);
+    list.dispatchEvent(new Event('scroll'));
+  }
+
+  /** 늘 보이는 위아래 이동 막대(끌기·누르기)와 가장자리 자동 스크롤을 단다. */
+  private setupFontMenuScroll(list: HTMLElement, track: HTMLElement, thumb: HTMLElement): void {
+    const update = () => {
+      const { scrollHeight, clientHeight, scrollTop } = list;
+      const scrollable = scrollHeight > clientHeight + 1;
+      track.classList.toggle('hidden', !scrollable);
+      if (!scrollable) return;
+      const trackH = track.clientHeight;
+      const h = Math.max(28, Math.round(trackH * clientHeight / scrollHeight));
+      const y = Math.round((trackH - h) * scrollTop / (scrollHeight - clientHeight));
+      thumb.style.height = `${h}px`;
+      thumb.style.transform = `translateY(${y}px)`;
+    };
+    list.addEventListener('scroll', update, { passive: true });
+    requestAnimationFrame(update);
+    // 막대 끌기
+    thumb.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      thumb.setPointerCapture(e.pointerId);
+      thumb.classList.add('dragging');
+      const startY = e.clientY;
+      const startTop = list.scrollTop;
+      const ratio = (list.scrollHeight - list.clientHeight) / Math.max(1, track.clientHeight - thumb.offsetHeight);
+      const move = (ev: PointerEvent) => { list.scrollTop = startTop + (ev.clientY - startY) * ratio; };
+      const up = () => {
+        thumb.classList.remove('dragging');
+        thumb.removeEventListener('pointermove', move);
+        thumb.removeEventListener('pointerup', up);
+        thumb.removeEventListener('pointercancel', up);
+      };
+      thumb.addEventListener('pointermove', move);
+      thumb.addEventListener('pointerup', up);
+      thumb.addEventListener('pointercancel', up);
+    });
+    // 막대 빈 곳 누르기: 그쪽으로 한 화면씩
+    track.addEventListener('pointerdown', (e) => {
+      if (e.target === thumb) return;
+      e.preventDefault();
+      const r = thumb.getBoundingClientRect();
+      const dir = e.clientY < r.top ? -1 : 1;
+      list.scrollBy({ top: dir * (list.clientHeight - 30), behavior: 'smooth' });
+    });
+    // 포인터(트랙패드 커서)가 목록 위·아래 가장자리에 머무르면 그쪽으로 저절로 넘긴다.
+    const EDGE = 30;
+    let speed = 0;
+    let raf = 0;
+    const step = () => {
+      raf = 0;
+      if (!speed || !list.isConnected) return;
+      list.scrollTop += speed;
+      raf = requestAnimationFrame(step);
+    };
+    list.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return;
+      const r = list.getBoundingClientRect();
+      const fromTop = e.clientY - r.top;
+      const fromBottom = r.bottom - e.clientY;
+      speed = fromBottom < EDGE ? Math.ceil((EDGE - fromBottom) / 5)
+        : fromTop < EDGE && list.scrollTop > 0 ? -Math.ceil((EDGE - fromTop) / 5) : 0;
+      if (speed && !raf) raf = requestAnimationFrame(step);
+    });
+    list.addEventListener('pointerleave', () => { speed = 0; });
+  }
+
+  /** 항목이 목록 안에 보이게 스크롤한다(필요할 때만, 가운데로 옮길 수도 있다). */
+  private revealFontOption(list: HTMLElement, option: HTMLElement | undefined, center = false): void {
+    if (!option) return;
+    const top = option.offsetTop;
+    const bottom = top + option.offsetHeight;
+    if (center) {
+      list.scrollTop = Math.max(0, top - (list.clientHeight - option.offsetHeight) / 2);
+    } else if (top < list.scrollTop) {
+      list.scrollTop = top - 3;
+    } else if (bottom > list.scrollTop + list.clientHeight) {
+      list.scrollTop = bottom - list.clientHeight + 3;
+    }
+  }
+
+  /** 글꼴 메뉴가 열린 동안의 키 처리. 처리했으면 true. */
+  private handleFontMenuKey(event: KeyboardEvent): boolean {
+    const menu = this.fontMenu;
+    if (!menu || event.ctrlKey || event.metaKey || event.altKey) return false;
+    const list = menu.querySelector<HTMLElement>('[data-role="list"]');
+    if (!list) return false;
+    const options = Array.from(list.querySelectorAll<HTMLElement>('.font-picker-option'));
+    const n = options.length;
+    const perPage = Math.max(1, Math.floor(list.clientHeight / (options[0]?.offsetHeight || 27)) - 1);
+    let i = this.fontMenuActive;
+    switch (event.key) {
+      case 'ArrowDown': i = i < 0 ? 0 : Math.min(n - 1, i + 1); break;
+      case 'ArrowUp': i = i < 0 ? n - 1 : Math.max(0, i - 1); break;
+      case 'PageDown': i = Math.min(n - 1, Math.max(0, i) + perPage); break;
+      case 'PageUp': i = Math.max(0, Math.max(0, i) - perPage); break;
+      case 'Home': i = 0; break;
+      case 'End': i = n - 1; break;
+      case 'Enter': {
+        const value = options[i]?.dataset.value;
+        if (value) this.selectFontMenuEntry(value);
+        return true;
+      }
+      case 'ArrowLeft':
+      case 'ArrowRight': {
+        // 범주 바꾸기
+        const ids = FONT_MENU_CATEGORIES.map(c => c.id);
+        const at = ids.indexOf(this.fontMenuCategory);
+        const next = ids[(at + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length];
+        this.fontMenuCategory = next;
+        this.renderFontMenu(menu);
+        return true;
+      }
+      default: return false;
+    }
+    if (n === 0) return true;
+    options.forEach((o, k) => o.classList.toggle('kbd-active', k === i));
+    this.fontMenuActive = i;
+    this.revealFontOption(list, options[i]);
+    return true;
   }
 
   private getFontMenuEntries(category: FontMenuCategory): FontMenuEntry[] {

@@ -1,5 +1,5 @@
 /**
- * [#9804 후속] iPad 하드웨어 키보드의 Ctrl+C / Ctrl+X / Ctrl+V.
+ * [#9804 후속] iPad 하드웨어 키보드의 Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+Z(되돌리기) / Ctrl+Y·Ctrl+Shift+Z(다시 실행).
  *
  * iPadOS 사파리는 ⌘C·⌘V에만 브라우저 복사·붙이기(copy/paste 이벤트)를 일으키고 Ctrl 조합에는
  * 아무것도 하지 않는다. 또 한글 입력 상태에서는 e.key 가 'ㅊ'·'ㅍ'으로 와서 'c'·'v'를 찾는
@@ -23,6 +23,8 @@ export function rememberAppCopy(text: string, html = ''): void {
 
 interface ClipHost {
   getInputHandler(): any;
+  /** 편집 명령 실행(되돌리기·다시 실행) */
+  dispatch(commandId: string): void;
   toast(text: string, ms?: number): void;
 }
 
@@ -98,8 +100,18 @@ function paneHasSelection(): boolean {
 export function installIosClipboardKeys(host: ClipHost): void {
   if (!document.documentElement.classList.contains('rhwp-ios')) return;
   window.addEventListener('keydown', (e) => {
-    if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (!e.ctrlKey || e.metaKey || e.altKey) return;
     const code = e.code;
+    // 되돌리기·다시 실행: 한글 상태에서는 e.key 가 'ㅋ'·'ㅛ'로 온다.
+    if (code === 'KeyZ' || code === 'KeyY') {
+      const ih0 = host.getInputHandler();
+      if (!ih0 || !targetsEditor(ih0, e)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      host.dispatch(code === 'KeyY' || e.shiftKey ? 'edit:redo' : 'edit:undo');
+      return;
+    }
+    if (e.shiftKey) return;
     if (code !== 'KeyC' && code !== 'KeyX' && code !== 'KeyV') return;
     // 참고 창에서 고른 글의 복사는 참고 창이 맡는다.
     if (code === 'KeyC' && paneHasSelection()) return;
