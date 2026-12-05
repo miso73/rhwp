@@ -17,6 +17,7 @@ import {
 import type { PageArrangement } from '../../view/page-arrangement';
 import { CENTER_ZOOM_ANCHOR } from '../../view/zoom-anchor';
 import { applyToolboxVisibility } from '../../view/toolbox-visibility';
+import { setPaperTint, type PaperTint } from '../../view/paper-tint';
 import { ZoomDialog } from '../../ui/zoom-dialog';
 import {
   resolveZoomDialogFitMode,
@@ -99,6 +100,17 @@ function themeSkinCommand(skin: ThemeSkin, label: string): CommandDef {
       syncThemeMenu();
       services.eventBus.emit('theme-changed', { mode: userSettings.getThemeSettings().mode, effective });
       services.eventBus.emit('document-view-changed');
+    },
+  };
+}
+
+/** 보기 > 테마 > 용지 색 — 화면에서만 용지를 옅게 물들인다(문서는 바뀌지 않음). */
+function paperTintCommand(tint: PaperTint, label: string): CommandDef {
+  return {
+    id: `view:paper-${tint}`,
+    label,
+    execute() {
+      setPaperTint(tint);
     },
   };
 }
@@ -320,6 +332,9 @@ export const viewCommands: CommandDef[] = [
   themeSkinCommand('oldschool', t('command.view.themeSkinCommand.oldschool')),
   themeSkinCommand('default', t('command.view.themeSkinCommand.default')),
   themeSkinCommand('flat', t('command.view.themeSkinCommand.flat')),
+  paperTintCommand('white', '용지 색: 흰색'),
+  paperTintCommand('ivory', '용지 색: 미색'),
+  paperTintCommand('gray', '용지 색: 옅은 회색'),
   // ─── 보기 메뉴: 표시/숨기기 ─────────────────────────
   {
     id: 'view:form-mode',

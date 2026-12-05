@@ -92,7 +92,8 @@ html.rhwp-ios.rhwp-standalone #rhwp-ref-pane { top: calc(env(safe-area-inset-top
 #rhwp-ref-pane .rp-sep { flex: 0 0 1px; align-self: stretch; margin: 4px 2px; background: #cfd3da; }
 #rhwp-ref-pane button { min-width: 36px; min-height: 34px; padding: 0 8px; border: 1px solid #c3c7cf; border-radius: 6px; background: #fff; font: 13px system-ui, sans-serif; cursor: pointer; color: #222; }
 #rhwp-ref-pane button.on { background: #1463ff; color: #fff; border-color: #1463ff; }
-#rhwp-ref-pane .rp-body { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; padding: 8px; }
+#rhwp-ref-pane .rp-bodywrap { flex: 1; min-height: 0; position: relative; display: flex; }
+#rhwp-ref-pane .rp-body { flex: 1; min-width: 0; overflow: auto; -webkit-overflow-scrolling: touch; padding: 8px; }
 #rhwp-ref-pane .rp-page { display: block; margin: 0 auto 8px; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
 #rhwp-ref-pane .rp-text { background: #fff; padding: 14px 16px; line-height: 1.75; font-size: calc(15px * var(--rhwp-ref-zoom, 1));
   -webkit-user-select: text; user-select: text; white-space: pre-wrap; word-break: keep-all; color: #111; }
@@ -203,7 +204,14 @@ function buildPane(): void {
     grip.addEventListener('pointerup', up);
     grip.addEventListener('pointercancel', up);
   });
-  pane.append(grip, head, body);
+  // 본문을 감싸 용지 색 덮개(.rp-tint)를 스크롤과 무관하게 위에 얹는다.
+  const bodyWrap = document.createElement('div');
+  bodyWrap.className = 'rp-bodywrap';
+  const tint = document.createElement('div');
+  tint.className = 'rp-tint';
+  tint.setAttribute('aria-hidden', 'true');
+  bodyWrap.append(body, tint);
+  pane.append(grip, head, bodyWrap);
   document.body.appendChild(pane);
 }
 
