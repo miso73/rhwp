@@ -64,6 +64,7 @@ import {
 } from '@/command/file-system-access';
 import { openDocumentViaPicker } from '../file-open-picker';
 import { PdfPrintDialog } from '@/ui/pdf-print-dialog';
+import { buildDocumentPdf } from '../pdf-export';
 import { userSettings } from '@/core/user-settings';
 import { showToast } from '@/ui/toast';
 import { addRecentDoc, clearRecentDocs, listRecentDocs, removeRecentDoc } from '@/recent/recent-store';
@@ -712,6 +713,109 @@ async function runPdfPrint(services: CommandServices): Promise<void> {
   }
 }
 
+/**
+ * PDF 파일로 바로 저장 (iPad 수정판). 브라우저 인쇄 창을 거치지 않고 앱이 PDF 를 만들어
+ * 공유(파일에 저장·메일 등) 또는 내려받기로 넘긴다. 만드는 데 시간이 걸려 사용자 탭의
+ * 허용 시간이 지나므로, 완성 뒤 "저장" 단추를 한 번 더 누르게 한다(iOS 공유 시트 조건).
+ */
+async function runPdfExport(services: CommandServices): Promise<void> {
+  if (!beginPrintJob()) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'rhwp-pdf-export';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:20000;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;';
+  const box = document.createElement('div');
+  box.style.cssText = 'background:var(--color-surface,#fff);color:var(--color-text,#222);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.3);padding:22px 24px;min-width:300px;max-width:420px;font:15px system-ui,-apple-system,sans-serif;';
+  const title = document.createElement('div');
+  title.style.cssText = 'font-weight:700;font-size:17px;margin-bottom:10px;';
+  title.textContent = 'PDF로 저장';
+  const msg = document.createElement('div');
+  msg.className = 'rhwp-pdf-export-msg';
+  msg.style.cssText = 'line-height:1.6;margin-bottom:16px;';
+  msg.textContent = 'PDF를 만드는 중입니다…';
+  const bar = document.createElement('div');
+  bar.style.cssText = 'height:6px;background:var(--ui-border-light,#e3e6ea);border-radius:3px;overflow:hidden;margin-bottom:16px;';
+  const fill = document.createElement('div');
+  fill.style.cssText = 'height:100%;width:0;background:#2b6cb0;transition:width .15s;';
+  bar.appendChild(fill);
+  const btns = document.createElement('div');
+  btns.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;';
+  const mkBtn = (label: string, primary = false) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.style.cssText = `padding:9px 16px;border-radius:8px;font-size:15px;cursor:pointer;border:1px solid ${primary ? '#2b6cb0' : 'var(--color-border,#c5c9d2)'};background:${primary ? '#2b6cb0' : 'var(--color-surface,#fff)'};color:${primary ? '#fff' : 'var(--color-text,#222)'};`;
+    return b;
+  };
+  let cancelled = false;
+  const close = () => { overlay.remove(); };
+  const cancelBtn = mkBtn('취소');
+  cancelBtn.addEventListener('click', () => { cancelled = true; close(); });
+  btns.appendChild(cancelBtn);
+  box.append(title, msg, bar, btns);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  const statusEl = document.getElementById('sb-message');
+  const originalStatus = statusEl?.textContent || '';
+  try {
+    flushDeferredPaginationBeforeExplicitOutput(services, 'export-pdf');
+    await waitForHostPaint();
+    const result = await buildDocumentPdf(services, (cur, total) => {
+      msg.textContent = `PDF를 만드는 중입니다… (${cur} / ${total}쪽)`;
+      fill.style.width = `${Math.round((cur / total) * 100)}%`;
+      if (statusEl) statusEl.textContent = `PDF 만드는 중 ${cur}/${total}`;
+    });
+    if (cancelled) return;
+    fill.style.width = '100%';
+    const mb = result.blob.size / (1024 * 1024);
+    const sizeText = mb >= 1 ? `${mb.toFixed(1)}MB` : `${Math.max(1, Math.round(result.blob.size / 1024))}KB`;
+    msg.innerHTML = '';
+    const line1 = document.createElement('div');
+    line1.textContent = `PDF가 준비되었습니다. (${result.pageCount}쪽, ${sizeText})`;
+    const line2 = document.createElement('div');
+    line2.style.cssText = 'font-size:13px;opacity:.75;margin-top:4px;word-break:break-all;';
+    line2.textContent = result.fileName;
+    msg.append(line1, line2);
+    bar.remove();
+    btns.innerHTML = '';
+    const file = new File([result.blob], result.fileName, { type: 'application/pdf' });
+    const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+    const canShareFile = typeof nav.share === 'function' && !!nav.canShare?.({ files: [file] });
+    const closeBtn = mkBtn('닫기');
+    closeBtn.addEventListener('click', close);
+    const dlBtn = mkBtn(canShareFile ? '내려받기' : '저장하기', !canShareFile);
+    dlBtn.addEventListener('click', () => {
+      downloadBlob(result.blob, result.fileName);
+      close();
+      showToast({ message: `${result.fileName} 을(를) 내려받았습니다.`, durationMs: 2500 });
+    });
+    btns.append(closeBtn, dlBtn);
+    if (canShareFile) {
+      const shareBtn = mkBtn('공유 · 파일에 저장', true);
+      shareBtn.addEventListener('click', async () => {
+        try {
+          await nav.share({ files: [file], title: result.fileName });
+          close();
+        } catch (err) {
+          // 사용자가 공유 시트를 닫으면 AbortError — 창은 그대로 두어 다시 고를 수 있게 한다.
+          if ((err as Error)?.name !== 'AbortError') {
+            console.warn('[file:export-pdf] 공유 실패:', err);
+            showToast({ message: '공유하지 못했습니다. "내려받기"를 눌러 주세요.', durationMs: 3000 });
+          }
+        }
+      });
+      btns.append(shareBtn);
+    }
+  } catch (err) {
+    const m = err instanceof Error ? err.message : String(err);
+    console.error('[file:export-pdf]', err);
+    close();
+    showToast({ message: `PDF를 만들지 못했습니다: ${m}`, durationMs: 5000 });
+  } finally {
+    printJobActive = false;
+    if (statusEl) statusEl.textContent = originalStatus;
+  }
+}
+
 async function runPrintPreview(services: CommandServices): Promise<void> {
   if (!beginPrintJob()) return;
 
@@ -881,6 +985,15 @@ export const fileCommands: CommandDef[] = [
     execute(services) {
       const dialog = new PageSetupDialog(services.wasm, services.eventBus, 0, services);
       dialog.show();
+    },
+  },
+  {
+    // PDF 파일로 바로 저장 — 화면과 같은 글꼴·모양으로 쪽을 그려 넣고 찾기·복사용 글자 층을 겹친다.
+    id: 'file:export-pdf',
+    label: 'PDF로 저장',
+    canExecute: (ctx) => ctx.hasDocument,
+    async execute(services) {
+      await runPdfExport(services);
     },
   },
   {

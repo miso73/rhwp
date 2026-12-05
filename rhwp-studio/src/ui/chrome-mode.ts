@@ -38,6 +38,7 @@ export const EMBED_HIDDEN_FILE_COMMAND_IDS: readonly string[] = [
   'file:export-html',
   'file:export-doc',
   'file:print-to-pdf',
+  'file:export-pdf',
   'file:print',
 ];
 

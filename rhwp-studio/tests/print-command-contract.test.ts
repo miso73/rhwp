@@ -49,12 +49,13 @@ test('print pipeline은 명시적인 print profile SVG만 사용한다', () => {
   assert.doesNotMatch(commandSource, /wasm\.renderPageSvg\(i\)/);
 });
 
-test('파일 메뉴는 별도 PDF 진입점과 브라우저의 남은 단계를 노출한다', () => {
-  assert.match(indexHtml, /data-cmd="file:print-to-pdf"/);
+test('파일 메뉴의 PDF로 저장은 앱 안에서 PDF 파일을 바로 만든다 (iPad 수정판)', () => {
+  // iPad 홈 화면 앱에서는 브라우저 인쇄 창으로 PDF 를 저장할 수 없어, 메뉴 항목이
+  // 직접 PDF 생성(file:export-pdf)을 부른다. 기존 인쇄 기반 명령(file:print-to-pdf)은 등록만 유지한다.
+  assert.match(indexHtml, /data-cmd="file:export-pdf"/);
   assert.match(indexHtml, />PDF로 저장…</);
-  assert.match(indexHtml, /대상 → PDF로 저장/);
   const saveAsIndex = indexHtml.indexOf('data-cmd="file:save-as"');
-  const pdfIndex = indexHtml.indexOf('data-cmd="file:print-to-pdf"');
+  const pdfIndex = indexHtml.indexOf('data-cmd="file:export-pdf"');
   const hwpIndex = indexHtml.indexOf('data-cmd="file:save-as-hwp"');
   assert.ok(
     saveAsIndex >= 0 && saveAsIndex < pdfIndex,
@@ -63,7 +64,7 @@ test('파일 메뉴는 별도 PDF 진입점과 브라우저의 남은 단계를 
   assert.ok(pdfIndex < hwpIndex, 'PDF 저장은 명시적 HWP/HWPX 형식 저장보다 앞에 배치한다');
   assert.match(
     indexHtml,
-    /data-cmd="file:print-to-pdf"[^>]*>.*class="md-icon icon-pdf"/,
+    /data-cmd="file:export-pdf"[^>]*>.*class="md-icon icon-pdf"/,
   );
   assert.match(
     toolbarCss,
