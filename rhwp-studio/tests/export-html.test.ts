@@ -116,9 +116,14 @@ test('buildHtmlExportFile(doc)은 Word 호환 mso 네임스페이스 래퍼를 �
   assert.match(file.content, /xmlns:w="urn:schemas-microsoft-com:office:word"/);
 });
 
-test('파일 메뉴는 HTML/Word 내보내기 항목을 노출한다', () => {
+test('HTML/Word 내보내기는 파일 메뉴의 저장 창 형식으로 노출한다 (iPad 수정판)', () => {
+  // 파일 메뉴의 HTML/Word 항목을 저장 창(저장…/다른 이름으로 저장…)의 형식 선택으로 옮겼다.
+  // 내보내기 명령 자체는 등록을 유지한다.
   const html = readFileSync(join(rootDir, 'index.html'), 'utf8');
-
-  assert.match(html, /data-cmd="file:export-html"/);
-  assert.match(html, /data-cmd="file:export-doc"/);
+  const fileTs = readFileSync(join(rootDir, 'src/command/commands/file.ts'), 'utf8');
+  assert.match(html, /data-cmd="file:save"/);
+  assert.match(fileTs, /fmt: 'html'/);
+  assert.match(fileTs, /fmt: 'doc'/);
+  assert.match(fileTs, /id: 'file:export-html'/);
+  assert.match(fileTs, /id: 'file:export-doc'/);
 });

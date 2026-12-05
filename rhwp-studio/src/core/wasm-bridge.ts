@@ -687,7 +687,7 @@ export class WasmBridge {
     }
     const info: DocumentInfo = JSON.parse(this.doc.createBlankDocument());
     this.ensureParagraphStableIds();
-    this._fileName = '새 문서.hwp';
+    this._fileName = '새 문서.hwpx';
     this._currentFileHandle = null;
     this.setRecoveryCipher(null);
     this._pdfImport = null;
@@ -768,7 +768,7 @@ export class WasmBridge {
 
 
   get isNewDocument(): boolean {
-    return this._fileName === '새 문서.hwp';
+    return this._fileName === '새 문서.hwpx' || this._fileName === '새 문서.hwp';
   }
 
   /**

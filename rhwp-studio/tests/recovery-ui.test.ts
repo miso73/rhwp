@@ -14,6 +14,12 @@ test('recoveryFileName은 원본을 덮어쓰지 않는 복구본 이름을 만�
   assert.equal(recoveryFileName('sample.hwpx'), 'sample 복구본.hwp');
   assert.equal(recoveryFileName('sample.hml'), 'sample 복구본.hwp');
   assert.equal(recoveryFileName('새 문서.hwp'), '새 문서 복구본.hwp');
+  // 복구본을 다시 복구해도 이름이 길어지지 않고 번호만 오른다.
+  assert.equal(recoveryFileName('sample 복구본.hwp'), 'sample 복구본 2.hwp');
+  assert.equal(recoveryFileName('sample 복구본 2.hwp'), 'sample 복구본 3.hwp');
+  assert.equal(recoveryFileName('sample 복구본 복구본 복구본.hwp'), 'sample 복구본 4.hwp');
+  assert.equal(recoveryFileName('sample 복구본 복구본 9.hwp'), 'sample 복구본 10.hwp');
+  assert.equal(recoveryFileName('복구본.hwp'), '복구본 복구본.hwp');
   assert.equal(recoveryFileName('memo'), 'memo 복구본.hwp');
   assert.equal(recoveryFileName(''), '문서 복구본.hwp');
 });

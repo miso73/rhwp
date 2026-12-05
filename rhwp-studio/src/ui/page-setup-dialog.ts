@@ -37,6 +37,7 @@ function matchesPaperPreset(
 /** 용지 프리셋 (이름 → [폭, 길이] HWPUNIT) */
 const PAPER_PRESETS: [string, number, number][] = [
   ['A4',     59528,  84188],
+  ['A5',     41953,  59528], // 148 × 210 mm (ISO 216)
   ['A3',     84188, 119055],
   ['B4',     72850, 103040],
   ['B5',     51502,  72850],

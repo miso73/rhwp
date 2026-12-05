@@ -1942,7 +1942,7 @@ const catalog = {
   "ui.sbMessage.filePages": "{p1} — Pages: {p2}",
   "ui.sbMessage.filePagesTimed": "{p1} — Pages: {p2} ({p3}ms)",
   "ui.sbMessage.formMode": "Form Mode",
-  "ui.sbMessage.newDocPages": "새 문서.hwp — Pages: {p1}",
+  "ui.sbMessage.newDocPages": "새 문서.hwpx — Pages: {p1}",
   "ui.sbMode.label": "Insert",
   "ui.sbMode.label.overwrite": "Overwrite",
   "ui.sbPage.label": "Page 1 / 1",

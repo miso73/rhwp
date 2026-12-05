@@ -400,7 +400,343 @@ function reportSaveError(scope: string, error: unknown): void {
 
 export type SaveCurrentDocumentResult = 'saved' | 'cancelled' | 'failed' | 'unsupported';
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 저장 창 (iPad 수정판)
+//
+// 아이패드 홈 화면 앱(웹 앱)은 파일 앱의 폴더에 직접 쓸 권한이 없다. 대신 iPad 공유 창의
+// "파일에 저장"으로 넘기면 사용자가 "나의 iPad"·"iCloud Drive"의 폴더를 고를 수 있고,
+// iPadOS 는 마지막에 고른 폴더를 다음에 먼저 열어 준다. 그래서 저장 창에서 이름·형식을
+// 정한 뒤 "파일 앱에 저장" 한 번으로 그 창을 연다.
+// ─────────────────────────────────────────────────────────────────────────────
+
+type PanelFormat = 'hwpx' | 'hwp' | 'pdf' | 'html' | 'doc';
+
+const PANEL_FORMATS: { fmt: PanelFormat; label: string; ext: string; mime: string; desc: string }[] = [
+  { fmt: 'hwpx', label: 'HWPX', ext: '.hwpx', mime: 'application/hwp+zip', desc: '한글 표준 문서 (기본·권장) — 한글 2014 이후와 모바일 한글에서 열립니다.' },
+  { fmt: 'hwp', label: 'HWP', ext: '.hwp', mime: 'application/x-hwp', desc: '예전 한글 문서 — 오래된 한글 프로그램과 주고받을 때 씁니다.' },
+  { fmt: 'pdf', label: 'PDF', ext: '.pdf', mime: 'application/pdf', desc: '보기·인쇄·전달용 — 화면과 같은 글꼴·모양 그대로 담깁니다(편집 불가).' },
+  { fmt: 'html', label: 'HTML', ext: '.html', mime: 'text/html', desc: '웹 페이지로 내보내기.' },
+  { fmt: 'doc', label: 'Word', ext: '.doc', mime: 'application/msword', desc: 'Word 에서 여는 .doc 문서로 내보내기.' },
+];
+
+function isIosApp(): boolean {
+  return document.documentElement.classList.contains('rhwp-ios');
+}
+
+function useSavePanel(services: CommandServices): boolean {
+  if (isIosApp()) return true;
+  const hasPicker = typeof (window as FileSystemWindowLike).showSaveFilePicker === 'function';
+  return !hasPicker || !services.wasm.currentFileHandle;
+}
+
+function sanitizeBaseName(name: string): string {
+  const cleaned = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned.replace(/\.(hwpx?|hml|pdf|html?|docx?)$/i, '').trim() || '문서';
+}
+
+function currentBaseName(services: CommandServices): string {
+  return sanitizeBaseName(services.wasm.fileName || '새 문서');
+}
+
+/** 공유 창(파일에 저장)으로 넘긴다. 공유를 쓸 수 없으면 null. */
+async function shareFile(blob: Blob, fileName: string, mime: string): Promise<'shared' | 'cancelled' | null> {
+  const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+  if (typeof nav.share !== 'function' || typeof nav.canShare !== 'function') return null;
+  const candidates = [new File([blob], fileName, { type: mime }), new File([blob], fileName, { type: 'application/octet-stream' })];
+  const file = candidates.find((f) => { try { return nav.canShare!({ files: [f] }); } catch { return false; } });
+  if (!file) return null;
+  try {
+    await nav.share({ files: [file] });
+    return 'shared';
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') return 'cancelled';
+    throw err;
+  }
+}
+
+function showSavePanel(services: CommandServices, mode: 'save' | 'save-as'): Promise<SaveCurrentDocumentResult> {
+  return new Promise((resolve) => {
+    const ios = isIosApp();
+    const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+    const canShare = typeof nav.share === 'function' && typeof nav.canShare === 'function';
+    const hasPicker = typeof (window as FileSystemWindowLike).showSaveFilePicker === 'function';
+    let format: PanelFormat = 'hwpx';
+    let busy = false;
+    let finished = false;
+    let documentSaved = false;
+    // 오래 걸리는 준비(암호 입력·PDF 생성) 뒤에는 iPad 가 공유 창을 막으므로 한 번 더 누르게 한다.
+    let prepared: { key: string; blob: Blob; fileName: string; mime: string; commit?: () => void } | null = null;
+
+    const overlay = document.createElement('div');
+    overlay.className = 'rhwp-save-panel';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:20000;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;padding:16px;';
+    const box = document.createElement('div');
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', '저장');
+    box.style.cssText = 'background:var(--color-surface,#fff);color:var(--color-text,#222);border-radius:14px;box-shadow:0 10px 34px rgba(0,0,0,.3);padding:20px 22px;width:min(520px,100%);font:15px system-ui,-apple-system,sans-serif;max-height:calc(100% - 20px);overflow:auto;';
+    const h = document.createElement('div');
+    h.style.cssText = 'font-weight:700;font-size:18px;margin-bottom:14px;';
+    h.textContent = mode === 'save-as' ? '다른 이름으로 저장' : '저장';
+
+    const nameLabel = document.createElement('label');
+    nameLabel.style.cssText = 'display:block;font-size:13px;opacity:.75;margin-bottom:4px;';
+    nameLabel.textContent = '파일 이름';
+    const nameRow = document.createElement('div');
+    nameRow.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:14px;';
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.className = 'rhwp-save-name';
+    nameInput.value = currentBaseName(services);
+    nameInput.setAttribute('autocomplete', 'off');
+    nameInput.style.cssText = 'flex:1;min-width:0;font-size:16px;padding:9px 10px;border:1px solid var(--color-border,#c5c9d2);border-radius:8px;background:var(--color-surface,#fff);color:inherit;';
+    const extSpan = document.createElement('span');
+    extSpan.style.cssText = 'font-size:16px;opacity:.7;min-width:48px;';
+    nameRow.append(nameInput, extSpan);
+
+    const fmtLabel = document.createElement('div');
+    fmtLabel.style.cssText = 'font-size:13px;opacity:.75;margin-bottom:6px;';
+    fmtLabel.textContent = '저장 형식';
+    const fmtRow = document.createElement('div');
+    fmtRow.className = 'rhwp-save-formats';
+    fmtRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;';
+    const fmtDesc = document.createElement('div');
+    fmtDesc.style.cssText = 'font-size:13px;line-height:1.5;min-height:2.9em;margin-bottom:12px;opacity:.85;';
+    const fmtButtons = new Map<PanelFormat, HTMLButtonElement>();
+    for (const f of PANEL_FORMATS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.format = f.fmt;
+      b.textContent = f.fmt === 'hwpx' ? 'HWPX (기본)' : f.label;
+      b.addEventListener('click', () => { if (!busy) selectFormat(f.fmt); });
+      fmtButtons.set(f.fmt, b);
+      fmtRow.appendChild(b);
+    }
+
+    const note = document.createElement('div');
+    note.style.cssText = 'font-size:13px;line-height:1.55;background:var(--ui-border-light,#f1f3f6);border-radius:8px;padding:9px 11px;margin-bottom:12px;';
+    note.textContent = ios
+      ? '「파일 앱에 저장」을 누르면 iPad 공유 창이 열립니다. 「파일에 저장」을 누르고 「나의 iPad」나 「iCloud Drive」에서 폴더를 고르세요. 한 번 고른 폴더는 다음 저장 때 먼저 열립니다.'
+      : '저장할 위치를 고르는 창이 열립니다.';
+
+    const status = document.createElement('div');
+    status.className = 'rhwp-save-status';
+    status.style.cssText = 'font-size:14px;min-height:1.4em;margin-bottom:12px;color:#2b6cb0;';
+
+    const btns = document.createElement('div');
+    btns.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;';
+    const mkBtn = (label: string, primary = false) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.style.cssText = `padding:10px 16px;border-radius:9px;font-size:15px;cursor:pointer;border:1px solid ${primary ? '#2b6cb0' : 'var(--color-border,#c5c9d2)'};background:${primary ? '#2b6cb0' : 'var(--color-surface,#fff)'};color:${primary ? '#fff' : 'var(--color-text,#222)'};`;
+      return b;
+    };
+    const cancelBtn = mkBtn('취소');
+    const downloadBtn = mkBtn('내려받기');
+    const primaryLabel = ios || (canShare && !hasPicker) ? '파일 앱에 저장' : '저장';
+    const primaryBtn = mkBtn(primaryLabel, true);
+    primaryBtn.className = 'rhwp-save-primary';
+    downloadBtn.className = 'rhwp-save-download';
+    btns.append(cancelBtn, downloadBtn, primaryBtn);
+
+    box.append(h, nameLabel, nameRow, fmtLabel, fmtRow, fmtDesc, note, status, btns);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+
+    function selectFormat(id: PanelFormat) {
+      format = id;
+      const def = PANEL_FORMATS.find((f) => f.fmt === id)!;
+      extSpan.textContent = def.ext;
+      fmtDesc.textContent = def.desc;
+      for (const [fid, b] of fmtButtons) {
+        const on = fid === id;
+        b.setAttribute('aria-pressed', String(on));
+        b.style.cssText = `padding:8px 12px;border-radius:8px;font-size:14px;cursor:pointer;border:1px solid ${on ? '#2b6cb0' : 'var(--color-border,#c5c9d2)'};background:${on ? '#e8f0fb' : 'var(--color-surface,#fff)'};color:${on ? '#1d4f8a' : 'inherit'};font-weight:${on ? 700 : 400};`;
+      }
+      prepared = null;
+      status.textContent = '';
+      primaryBtn.textContent = primaryLabel;
+    }
+    selectFormat('hwpx');
+    nameInput.addEventListener('input', () => { prepared = null; status.textContent = ''; primaryBtn.textContent = primaryLabel; });
+
+    const finish = (result: SaveCurrentDocumentResult) => {
+      if (finished) return;
+      finished = true;
+      overlay.remove();
+      document.removeEventListener('keydown', onKey, true);
+      // 편집 화면으로 초점을 돌려 바로 이어서 쓰고 Ctrl+S 도 다시 되게 한다.
+      try { services.getInputHandler()?.focus(); } catch { /* 무시 */ }
+      resolve(result);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!busy) finish(documentSaved ? 'saved' : 'cancelled'); }
+      else if (e.key === 'Enter' && !e.isComposing && !busy) { e.preventDefault(); e.stopPropagation(); void act('primary'); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    cancelBtn.addEventListener('click', () => { if (!busy) finish(documentSaved ? 'saved' : 'cancelled'); });
+    primaryBtn.addEventListener('click', () => { void act('primary'); });
+    downloadBtn.addEventListener('click', () => { void act('download'); });
+
+    const setBusy = (on: boolean) => {
+      busy = on;
+      for (const b of [primaryBtn, downloadBtn, cancelBtn, ...fmtButtons.values()]) b.disabled = on;
+      nameInput.disabled = on;
+      box.style.opacity = on ? '0.92' : '1';
+    };
+
+    /** 파일 내용을 만든다. 오래 걸리거나 입력을 기다리면 async=true. */
+    async function prepare(): Promise<{ blob: Blob; fileName: string; mime: string; commit?: () => void; wasAsync: boolean } | null> {
+      const def = PANEL_FORMATS.find((f) => f.fmt === format)!;
+      const base = sanitizeBaseName(nameInput.value);
+      const fileName = `${base}${def.ext}`;
+      flushDeferredPaginationBeforeExplicitOutput(services, 'save-panel');
+      if (format === 'hwpx' || format === 'hwp') {
+        const generation = services.wasm.documentGeneration;
+        let password: string | null = null;
+        let wasAsync = false;
+        if (services.wasm.requiresPasswordForSave) {
+          wasAsync = true;
+          password = await showHwpSavePasswordDialog(fileName);
+          if (password === null) return null;
+        }
+        const cipher = password !== null ? await RecoveryCipher.create(password) : null;
+        if (services.wasm.documentGeneration !== generation) throw new Error('DOCUMENT_CHANGED_DURING_SAVE');
+        const payload = createSavePayload(services, format, password ?? undefined);
+        const protectedFile = password !== null;
+        password = '';
+        const commit = () => {
+          persistDownloadWithContentLoss(
+            payload.contentLoss,
+            () => undefined,
+            () => {
+              publishSaveProtection(services, protectedFile, cipher, generation);
+              services.wasm.currentFileHandle = null;
+              services.wasm.fileName = fileName;
+              void addRecentDoc({ fileName, sourceFormat: format as SaveFormat, handle: null }).catch(() => undefined);
+              services.refreshDocumentStatus();
+              services.wasm.requiresPasswordForSave = protectedFile;
+              services.documentState.markClean(mode);
+            },
+            showExportContentLoss,
+          );
+          documentSaved = true;
+        };
+        return { blob: payload.blob, fileName, mime: def.mime, commit, wasAsync };
+      }
+      if (format === 'pdf') {
+        const result = await buildDocumentPdf(services, (cur, total) => {
+          status.textContent = `PDF를 만드는 중입니다… (${cur} / ${total}쪽)`;
+        });
+        return { blob: result.blob, fileName, mime: def.mime, wasAsync: true };
+      }
+      const file = buildHtmlExportFile(services.wasm, format, `${base}.hwpx`);
+      return { blob: new Blob([file.content], { type: file.mimeType }), fileName, mime: file.mimeType, wasAsync: false };
+    }
+
+    async function deliver(item: { blob: Blob; fileName: string; mime: string; commit?: () => void }, how: 'primary' | 'download'): Promise<boolean> {
+      if (how === 'download') {
+        downloadBlob(item.blob, item.fileName);
+        item.commit?.();
+        showToast({ message: `${item.fileName} 을(를) 내려받았습니다.`, durationMs: 2500 });
+        return true;
+      }
+      if (ios || (canShare && !hasPicker)) {
+        let shared: 'shared' | 'cancelled' | null;
+        try {
+          shared = await shareFile(item.blob, item.fileName, item.mime);
+        } catch (err) {
+          if ((err as Error)?.name === 'NotAllowedError') {
+            prepared = { key: keyNow(), ...item };
+            status.textContent = '준비되었습니다. 「파일 앱에 저장」을 한 번 더 눌러 주세요.';
+            return false;
+          }
+          throw err;
+        }
+        if (shared === 'cancelled') { status.textContent = '저장을 취소했습니다. 다시 고를 수 있습니다.'; prepared = { key: keyNow(), ...item }; return false; }
+        if (shared === null) {
+          // 공유 창을 쓸 수 없는 형식·환경 → 내려받기로 넘기고 방법을 알린다.
+          downloadBlob(item.blob, item.fileName);
+          item.commit?.();
+          showToast({ message: '파일 미리보기 화면 오른쪽 위의 공유 단추 → 「파일에 저장」을 누르세요.', durationMs: 6000 });
+          return true;
+        }
+        item.commit?.();
+        showToast({ message: `${item.fileName} 을(를) 저장했습니다.`, durationMs: 2500 });
+        return true;
+      }
+      if (hasPicker && (format === 'hwpx' || format === 'hwp')) {
+        const r = await tryFileSystemSave(services, format, item.blob, item.fileName, true, null);
+        if (r === 'cancelled') { status.textContent = '저장을 취소했습니다.'; return false; }
+        if (r.method !== 'fallback') {
+          item.commit?.();
+          services.wasm.currentFileHandle = r.handle;
+          services.wasm.fileName = r.fileName;
+          services.refreshDocumentStatus();
+          return true;
+        }
+      }
+      downloadBlob(item.blob, item.fileName);
+      item.commit?.();
+      return true;
+    }
+
+    function keyNow(): string {
+      return `${format}|${sanitizeBaseName(nameInput.value)}|${services.wasm.documentGeneration}`;
+    }
+
+    async function act(how: 'primary' | 'download'): Promise<void> {
+      if (busy) return;
+      try {
+        if (prepared && prepared.key === keyNow()) {
+          const item = prepared;
+          prepared = null;
+          setBusy(true);
+          const ok = await deliver(item, how);
+          setBusy(false);
+          if (ok) finish(documentSaved ? 'saved' : 'cancelled');
+          return;
+        }
+        setBusy(true);
+        status.textContent = format === 'pdf' ? 'PDF를 만드는 중입니다…' : '';
+        const item = await prepare();
+        if (!item) { setBusy(false); status.textContent = ''; return; }
+        if (item.wasAsync && how === 'primary' && (ios || (canShare && !hasPicker))) {
+          // 시간이 걸린 뒤에는 iPad 가 공유 창을 막으므로 한 번 더 누르게 한다.
+          prepared = { key: keyNow(), blob: item.blob, fileName: item.fileName, mime: item.mime, commit: item.commit };
+          const mb = item.blob.size / (1024 * 1024);
+          status.textContent = `준비되었습니다 (${mb >= 1 ? `${mb.toFixed(1)}MB` : `${Math.max(1, Math.round(item.blob.size / 1024))}KB`}). 「파일 앱에 저장」을 한 번 더 눌러 주세요.`;
+          primaryBtn.textContent = '파일 앱에 저장 ✓';
+          setBusy(false);
+          primaryBtn.focus();
+          return;
+        }
+        const ok = await deliver(item, how);
+        setBusy(false);
+        if (ok) finish(documentSaved ? 'saved' : 'cancelled');
+      } catch (err) {
+        setBusy(false);
+        const m = err instanceof Error ? err.message : String(err);
+        console.error('[file:save-panel]', err);
+        status.style.color = '#c0392b';
+        status.textContent = `저장하지 못했습니다: ${m}`;
+        setTimeout(() => { status.style.color = '#2b6cb0'; }, 4000);
+      }
+    }
+
+    setTimeout(() => {
+      if (mode === 'save-as') { nameInput.focus(); nameInput.select(); }
+      else primaryBtn.focus();
+    }, 50);
+  });
+}
+
+
+
 export async function saveCurrentDocument(services: CommandServices): Promise<SaveCurrentDocumentResult> {
+  // iPad 수정판: 덮어쓸 파일 핸들이 없으면(아이패드는 항상) 저장 창에서 형식·이름을 고르고
+  // 파일 앱에 저장한다. 데스크톱에서 이미 연 파일을 Ctrl+S 하면 예전처럼 바로 덮어쓴다.
+  if (useSavePanel(services)) return showSavePanel(services, 'save');
   let password: string | null = null;
   let recoveryCipher: RecoveryCipher | null = null;
   const generation = services.wasm.documentGeneration;
@@ -953,8 +1289,7 @@ export const fileCommands: CommandDef[] = [
     shortcutLabel: 'Ctrl+Shift+S',
     canExecute: (ctx) => ctx.hasDocument,
     async execute(services) {
-      const format = await chooseSaveAsFormat(services);
-      if (format !== null) await saveAsFormat(services, format);
+      await showSavePanel(services, 'save-as');
     },
   },
   {

@@ -56,12 +56,12 @@ test('파일 메뉴의 PDF로 저장은 앱 안에서 PDF 파일을 바로 만�
   assert.match(indexHtml, />PDF로 저장…</);
   const saveAsIndex = indexHtml.indexOf('data-cmd="file:save-as"');
   const pdfIndex = indexHtml.indexOf('data-cmd="file:export-pdf"');
-  const hwpIndex = indexHtml.indexOf('data-cmd="file:save-as-hwp"');
+  const pageSetupIndex = indexHtml.indexOf('data-cmd="file:page-setup"');
   assert.ok(
     saveAsIndex >= 0 && saveAsIndex < pdfIndex,
     'PDF 저장은 다른 이름으로 저장 다음에 배치한다',
   );
-  assert.ok(pdfIndex < hwpIndex, 'PDF 저장은 명시적 HWP/HWPX 형식 저장보다 앞에 배치한다');
+  assert.ok(pdfIndex < pageSetupIndex, 'PDF 저장은 편집 용지보다 앞에 배치한다');
   assert.match(
     indexHtml,
     /data-cmd="file:export-pdf"[^>]*>.*class="md-icon icon-pdf"/,

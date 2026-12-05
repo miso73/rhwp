@@ -12,10 +12,27 @@ function baseNameWithoutKnownExtension(fileName: string): string {
   return trimmed;
 }
 
+/**
+ * 복구본 이름. 이미 복구본인 문서를 다시 복구해도 "복구본 복구본 …"처럼 길어지지 않게
+ * 끝에 붙은 "복구본"/"복구본 N"을 모두 걷어 내고 번호만 올린다.
+ *   문서.hwp → 문서 복구본.hwp → 문서 복구본 2.hwp → 문서 복구본 3.hwp
+ */
 export function recoveryFileName(fileName: string): string {
-  const base = baseNameWithoutKnownExtension(fileName);
+  let base = baseNameWithoutKnownExtension(fileName);
+  let tokens = 0;
+  let lastNumber = 0;
+  const tail = /\s*복구본(?:\s*(\d+))?\s*$/;
+  for (;;) {
+    const m = base.match(tail);
+    if (!m || m.index === undefined || m.index === 0) break;
+    if (tokens === 0) lastNumber = m[1] ? Number(m[1]) : 1;
+    tokens += 1;
+    base = base.slice(0, m.index);
+  }
+  const count = Math.max(tokens, lastNumber);
+  base = base.trimEnd() || '문서';
   // autosave draft는 exportHwp() 결과이므로 모든 출처의 복구본은 HWP로 생성한다.
-  return `${base} 복구본.hwp`;
+  return count === 0 ? `${base} 복구본.hwp` : `${base} 복구본 ${count + 1}.hwp`;
 }
 
 export function formatDraftSavedAt(timestamp: number): string {
