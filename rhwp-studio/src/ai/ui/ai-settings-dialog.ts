@@ -72,6 +72,7 @@ export class AiSettingsDialog extends ModalDialog {
   private effortSelect!: HTMLSelectElement;
   private keyInput!: HTMLInputElement;
   private keyState!: HTMLElement;
+  private keyLink!: HTMLAnchorElement;
   private rememberCheck!: HTMLInputElement;
   private autoApplyCheck!: HTMLInputElement;
   private passphraseRow!: HTMLElement;
@@ -96,6 +97,7 @@ export class AiSettingsDialog extends ModalDialog {
     this.providerSelect.addEventListener('change', () => {
       // 키는 제공자마다 따로 보관한다 — 고른 제공자의 키 상태를 다시 보인다.
       this.fillModels();
+      this.syncKeyLink();
       this.keyInput.value = '';
       this.setStatus('', 'info');
       void this.refreshKeyState();
@@ -175,9 +177,15 @@ export class AiSettingsDialog extends ModalDialog {
     this.statusLine.setAttribute('role', 'status');
     this.statusLine.setAttribute('aria-live', 'polite');
 
+    // 키를 처음 만드는 사람을 위해 제공자별 키 발급 화면으로 바로 가는 길을 둔다.
+    this.keyLink = document.createElement('a');
+    this.keyLink.className = 'ai-settings-keylink';
+    this.keyLink.target = '_blank';
+    this.keyLink.rel = 'noopener noreferrer';
+    this.syncKeyLink();
     const keyBlock = document.createElement('div');
     keyBlock.className = 'ai-settings-key';
-    keyBlock.append(this.keyInput, this.keyState);
+    keyBlock.append(this.keyInput, this.keyState, this.keyLink);
 
     body.append(
       row(t('ai.settings.provider'), this.providerSelect),
@@ -226,6 +234,17 @@ export class AiSettingsDialog extends ModalDialog {
       return opt;
     }));
     this.modelSelect.value = models.some((m) => m.id === keep) ? keep : models[0].id;
+  }
+
+  private syncKeyLink(): void {
+    const links: Record<string, [string, string]> = {
+      claude: ['https://console.anthropic.com/settings/keys', 'Claude API 키 만들기 (Anthropic 콘솔) ↗'],
+      openai: ['https://platform.openai.com/api-keys', 'OpenAI API 키 만들기 ↗'],
+      gemini: ['https://aistudio.google.com/apikey', 'Gemini API 키 만들기 (Google AI Studio) ↗'],
+    };
+    const link = links[this.provider];
+    this.keyLink.hidden = !link;
+    if (link) { this.keyLink.href = link[0]; this.keyLink.textContent = link[1]; }
   }
 
   private syncPassphrase(): void {

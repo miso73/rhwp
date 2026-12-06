@@ -124,7 +124,7 @@ export function installIosClipboardKeys(host: ClipHost): void {
   }, true);
 }
 
-function copyOrCut(ih: any, cut: boolean): void {
+export function copyOrCut(ih: any, cut: boolean): void {
   // 그림·표 개체 선택은 편집기의 개체 복사·잘라내기 명령을 그대로 쓴다.
   if (ih.cursor?.isInPictureObjectSelection?.() || ih.cursor?.isInTableObjectSelection?.()) {
     if (cut) ih.performCut?.(); else ih.performCopy?.();
@@ -140,7 +140,7 @@ function copyOrCut(ih: any, cut: boolean): void {
   void writeSystemClipboard(text, html);
 }
 
-async function paste(ih: any, host: ClipHost): Promise<void> {
+export async function paste(ih: any, host: Pick<ClipHost, 'toast'>): Promise<void> {
   let clip = await readSystemClipboard();
   if (!clip) clip = appClip;
   if (!clip) {
@@ -152,4 +152,9 @@ async function paste(ih: any, host: ClipHost): Promise<void> {
   if (clip.html) store['text/html'] = clip.html;
   ih.focusTextarea?.();
   ih.onPaste?.(fakeClipboardEvent(store));
+}
+
+/** 아이패드 홈 화면 앱인가 — 오려두기·복사·붙이기 명령을 아이패드용 경로로 보낼지 정한다. */
+export function isIosApp(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.classList.contains('rhwp-ios');
 }

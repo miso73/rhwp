@@ -7,6 +7,7 @@
  *  - ✕ 닫기: 참고 창만 닫는다. 참고 창의 문서에 저장 안 한 수정이 있으면 먼저 묻는다.
  *  - 가운데 손잡이를 끌어 폭을 바꾼다.
  */
+import type { SidePanelView } from './side-panel-host';
 import { WasmBridge } from '@/core/wasm-bridge';
 import { rememberAppCopy } from '@/engine/ios-clipboard-keys';
 
@@ -66,6 +67,21 @@ let fitWidth = 0;
 let guardInstalled = false;
 /** 본문 맞춤과 쪽 여백 사이 여유(px) — 캐럿을 화면 안에 두는 여유(20px)보다 넓게 */
 const FIT_PAD = 26;
+/** 오른쪽 창의 AI 도우미(플러그인 패널)가 열려 있는지와 지금 보이는 쪽 */
+let aiOpen = false;
+let view: 'ref' | 'ai' = 'ref';
+let aiBody: HTMLElement | null = null;
+let tabsEl: HTMLElement | null = null;
+let refTab: HTMLButtonElement | null = null;
+let aiTab: HTMLButtonElement | null = null;
+let toolsEl: HTMLElement | null = null;
+let bodyWrapEl: HTMLElement | null = null;
+let aiCloseCb: () => void = () => {};
+/** AI 도우미를 여는 길(플러그인이 올라온 뒤 main 이 넣는다). 없으면 AI 탭을 숨긴다. */
+let aiOpener: (() => void) | null = null;
+export function setAiOpener(fn: () => void): void { aiOpener = fn; if (pane) syncView(); }
+/** 참고 문서나 AI 도우미 중 하나라도 오른쪽 창에 떠 있는가 — 본문 맞춤은 이때만 */
+function paneActive(): boolean { return !!current || aiOpen; }
 /** 참고 창에서 마지막으로 고른 글 / 복사한 글 */
 let paneSelection = '';
 let lastCopied = '';
@@ -107,6 +123,15 @@ html.rhwp-ios.rhwp-standalone #rhwp-ref-pane { top: calc(env(safe-area-inset-top
 /* 본문 맞춤: 쪽 여백을 화면 밖으로 두고 본문만 꽉 차게 — 옆으로 밀리지 않게 가로 스크롤은 막는다 */
 html.rhwp-ref-open.rhwp-body-fit #scroll-container { overflow-x: hidden !important; overscroll-behavior-x: none; touch-action: pan-y pinch-zoom; }
 #rhwp-ref-pane .rp-empty { color: #666; padding: 20px; line-height: 1.6; }
+#rhwp-ref-pane .rp-tabs { display: flex; gap: 4px; flex: 1 1 auto; min-width: 0; }
+#rhwp-ref-pane .rp-tabs button { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#rhwp-ref-pane .rp-tabs[hidden] { display: none; }
+#rhwp-ref-pane .rp-ai { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--color-surface, #fff); color: var(--color-text, #222); }
+#rhwp-ref-pane .rp-ai[hidden] { display: none; }
+#rhwp-ref-pane .rp-ai > .spl-panel { flex: 1; min-height: 0; height: auto; overflow: auto; -webkit-overflow-scrolling: touch; }
+#rhwp-ref-pane .rp-ai > .spl-panel[hidden] { display: none; }
+#rhwp-ref-pane[data-view='ai'] .rp-tools > :not(.rp-keep) { display: none; }
+
 `;
   document.head.appendChild(style);
 }
@@ -164,7 +189,20 @@ function buildPane(): void {
   const open = btn('열기', '다른 참고 문서 열기', () => pickReferenceFile());
   const copyBtn = btn('복사', '고른 글 복사', () => { void copySelection(); });
   const insertBtn = btn('넣기', '고른 글을 편집 문서 캐럿 자리에 넣기', () => insertSelection());
-  const close = btn('✕', '참고 창 닫기', () => { void closeReference(); });
+  const close = btn('✕', '창 닫기', () => {
+    if (view === 'ai') aiCloseCb(); else void closeReference();
+  });
+  refTab = btn('참고 문서', '참고 문서 보기', () => {
+    if (!current) { pickReferenceFile(); return; }
+    view = 'ref'; syncView(); render();
+  });
+  aiTab = btn('AI 도우미', 'AI 도우미 보기', () => {
+    if (!aiOpen) { aiOpener?.(); return; }
+    view = 'ai'; syncView();
+  });
+  tabsEl = document.createElement('div');
+  tabsEl.className = 'rp-tabs';
+  tabsEl.append(refTab, aiTab);
   const sync = () => {
     pageBtn.classList.toggle('on', mode === 'page');
     textBtn.classList.toggle('on', mode === 'text');
@@ -174,10 +212,12 @@ function buildPane(): void {
   tools.className = 'rp-tools';
   const sep = () => { const d = document.createElement('span'); d.className = 'rp-sep'; return d; };
   tools.append(bodyFitBtn, sep(), pageBtn, textBtn, minus, plus, sep(), copyBtn, insertBtn, sep(), swap, open);
+  bodyFitBtn.classList.add('rp-keep');
+  toolsEl = tools;
   // 닫기는 창이 좁아도 늘 보이게 제목 줄 오른쪽에 둔다.
   const titleRow = document.createElement('div');
   titleRow.className = 'rp-titlerow';
-  titleRow.append(titleEl, close);
+  titleRow.append(tabsEl, titleEl, close);
   head.append(titleRow, tools);
   syncBodyFitBtn();
   body = document.createElement('div');
@@ -211,8 +251,36 @@ function buildPane(): void {
   tint.className = 'rp-tint';
   tint.setAttribute('aria-hidden', 'true');
   bodyWrap.append(body, tint);
-  pane.append(grip, head, bodyWrap);
+  bodyWrapEl = bodyWrap;
+  // AI 도우미 자리 — 플러그인 패널이 이 안에 붙는다(참고 문서와 같은 창, 탭으로 오간다).
+  aiBody = document.createElement('div');
+  aiBody.className = 'rp-ai';
+  aiBody.hidden = true;
+  pane.append(grip, head, bodyWrap, aiBody);
   document.body.appendChild(pane);
+}
+
+/** 참고 문서/AI 도우미 중 무엇을 보일지 맞춘다. 둘 다 열려 있으면 위쪽 탭으로 오간다. */
+function syncView(): void {
+  if (!pane) return;
+  if (view === 'ai' && !aiOpen) view = 'ref';
+  if (view === 'ref' && !current && aiOpen) view = 'ai';
+  pane.dataset.view = view;
+  if (bodyWrapEl) bodyWrapEl.hidden = view !== 'ref';
+  if (bodyWrapEl) bodyWrapEl.style.display = view === 'ref' ? '' : 'none';
+  if (aiBody) aiBody.hidden = view !== 'ai';
+  // 위쪽 탭: 참고 문서 ⇄ AI 도우미. 열려 있지 않은 쪽을 누르면 그쪽을 연다(참고 문서는 파일 고르기).
+  const tabs = !!aiOpener || aiOpen;
+  if (tabsEl) tabsEl.hidden = !tabs;
+  if (refTab) {
+    refTab.textContent = current ? `참고: ${current.fileName}` : '참고 문서 열기…';
+    refTab.title = current ? current.fileName : '나란히 볼 참고 문서 열기';
+  }
+  refTab?.classList.toggle('on', view === 'ref' && !!current);
+  aiTab?.classList.toggle('on', view === 'ai');
+  if (titleEl) titleEl.style.display = tabs ? 'none' : '';
+  if (!tabs) updateTitle();
+  pane.setAttribute('aria-label', view === 'ai' ? 'AI 도우미' : '참고 문서');
 }
 
 function showPane(): void {
@@ -220,6 +288,7 @@ function showPane(): void {
   setWidth(savedWidth());
   document.documentElement.classList.add('rhwp-ref-open');
   pane!.style.display = 'flex';
+  syncView();
   if (!savedZoom) savedZoom = host?.getZoom() ?? null;
   relayoutEditor();
   scheduleBodyFit(150);
@@ -240,7 +309,7 @@ function syncBodyFitBtn(): void {
 
 /** 본문 맞춤을 켜고(단추·저장 상태 포함) 맞춘다. */
 function enableBodyFit(ms = 0): void {
-  if (!current) return;
+  if (!paneActive()) return;
   if (alignTimer) clearTimeout(alignTimer);
   // 켜는 일은 실제로 맞출 때 한다 — 그 사이 다른 배율 변경이 맞춤을 꺼도 다시 켜지게.
   alignTimer = setTimeout(() => {
@@ -267,7 +336,7 @@ function fitTarget(): number | null {
 
 /** 왼쪽 편집 화면 배율을 본문 폭에 맞추고, 왼쪽 여백만큼 옆으로 옮겨 본문이 꽉 차게 한다. */
 function applyBodyFit(): void {
-  if (!bodyFit || !current || !host) return;
+  if (!bodyFit || !paneActive() || !host) return;
   const sc = document.getElementById('scroll-container');
   const body = host.getBody();
   if (!sc || !body || body.right - body.left <= 0) return;
@@ -283,16 +352,16 @@ function applyBodyFit(): void {
   if (!cur || Math.abs(cur.zoom - zoom) > 0.005) host.setZoom(zoom, 'none');
   // 새 배율로 다시 배치된 뒤 가로 위치를 맞춘다. 그 뒤로는 가드가 같은 계산으로 지킨다.
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (!bodyFit || !current) return;
+    if (!bodyFit || !paneActive()) return;
     fitActive = true;
-    host?.setHorizontalLock?.(() => (fitActive && bodyFit && current ? fitTarget() : null));
+    host?.setHorizontalLock?.(() => (fitActive && bodyFit && paneActive() ? fitTarget() : null));
     keepFit(sc);
   }));
 }
 
 /** 본문 맞춤 중 가로 위치를 목표에 둔다. 사용자가 배율을 바꿨으면 맞춤을 끄고 단추에도 보인다. */
 function keepFit(sc: HTMLElement): void {
-  if (!fitActive || !bodyFit || !current) return;
+  if (!fitActive || !bodyFit || !paneActive()) return;
   const z = host?.getZoom()?.zoom ?? fitZoom;
   if (Math.abs(z - fitZoom) > 0.005) {
     // 핀치·배율 막대·폭/쪽 맞춤 단추로 배율을 바꿈 — 본문 맞춤을 풀고 단추를 꺼서 보여 준다.
@@ -342,7 +411,7 @@ function installScrollGuard(sc: HTMLElement): void {
   host?.onZoomChanged?.(() => requestAnimationFrame(fix));
   // 편집 화면 폭이 바뀌면(창·참고 창 폭·화면 회전) 본문 폭에 다시 맞춘다.
   new ResizeObserver(() => {
-    if (!bodyFit || !current || !document.documentElement.classList.contains('rhwp-ref-open')) return;
+    if (!bodyFit || !paneActive() || !document.documentElement.classList.contains('rhwp-ref-open')) return;
     if (Math.abs(sc.clientWidth - fitWidth) > 2) scheduleBodyFit(120);
     else requestAnimationFrame(fix);
   }).observe(sc);
@@ -360,10 +429,11 @@ function updateTitle(): void {
     titleEl.textContent = `${current.fileName}${current.edited ? ' (수정됨)' : ''}`;
     titleEl.title = titleEl.textContent;
   }
+  if (refTab && current) refTab.textContent = `참고: ${current.fileName}${current.edited ? ' (수정됨)' : ''}`;
 }
 
 function render(): void {
-  if (!body || !bridge || !current) return;
+  if (!body || !bridge || !current || view !== 'ref') return;
   const token = ++renderToken;
   observer?.disconnect();
   body.replaceChildren();
@@ -438,6 +508,7 @@ async function load(doc: RefDoc): Promise<void> {
   bridge.loadDocument(doc.bytes, doc.fileName);
   try { bridge.refreshLayout(); } catch { /* 무시 */ }
   current = doc;
+  view = 'ref';
   showPane();
   updateTitle();
   if (body) body.scrollTop = 0;
@@ -479,13 +550,14 @@ function downloadDoc(doc: RefDoc): void {
 }
 
 export async function closeReference(): Promise<void> {
-  if (!current) { hidePane(); return; }
+  if (!current) { if (!aiOpen) hidePane(); else { view = 'ai'; syncView(); } return; }
   if (current.edited) {
     const save = confirm(`'${current.fileName}'에 저장하지 않은 수정이 있습니다.\n\n[확인] 파일로 저장하고 닫기\n[취소] 닫지 않기`);
     if (!save) return;
     downloadDoc(current);
   }
   current = null;
+  if (aiOpen) { view = 'ai'; syncView(); return; }
   hidePane();
 }
 
@@ -507,7 +579,7 @@ async function swapWithEditor(): Promise<void> {
 
 /** 편집 창에 다른 문서가 열린 뒤 본문 맞춤을 다시 한다. */
 export function refitEditorBody(): void {
-  if (current) scheduleBodyFit(300);
+  if (paneActive()) scheduleBodyFit(300);
 }
 
 function selectionInPane(): string {
@@ -586,7 +658,7 @@ export function installReferencePane(h: ReferenceHost): void {
   installClipboard();
   // 나란히 보기 중의 '폭 맞춤'은 쪽 전체 폭이 아니라 본문 맞춤으로(글자가 너무 작아지지 않게).
   document.addEventListener('click', (e) => {
-    if (!current) return;
+    if (!paneActive()) return;
     const t = e.target as HTMLElement | null;
     if (t?.closest?.('#sb-zoom-fit-width')) {
       e.preventDefault();
@@ -612,10 +684,55 @@ export function installReferencePane(h: ReferenceHost): void {
   }
   let lastW = window.innerWidth;
   window.addEventListener('resize', () => {
-    if (!current) return;
+    if (!paneActive()) return;
     if (window.innerWidth !== lastW) { lastW = window.innerWidth; scheduleBodyFit(300); }
+    if (!current) return;
     if (mode !== 'page') return;
     clearTimeout((installReferencePane as any)._t);
     (installReferencePane as any)._t = setTimeout(render, 250);
   });
+}
+
+/**
+ * AI 도우미 같은 플러그인 패널을 참고 문서와 같은 오른쪽 창에 띄우는 화면 구현(iPad 수정판).
+ * 참고 창처럼 화면 전체 높이의 오른쪽 창으로 열리고, 가운데 손잡이로 폭을 바꾸며, 왼쪽 편집
+ * 화면은 본문 맞춤으로 글자를 크게 유지한다. 참고 문서가 함께 열려 있으면 위쪽 탭으로 오간다.
+ */
+export function createPaneSidePanelView(): SidePanelView {
+  const containers = new Map<string, HTMLElement>();
+  return {
+    createContainer(id) {
+      buildPane();
+      const container = document.createElement('div');
+      container.className = 'spl-panel';
+      container.dataset.panelId = id;
+      container.hidden = true;
+      aiBody!.append(container);
+      containers.set(id, container);
+      return container;
+    },
+    removeContainer(id) {
+      containers.get(id)?.remove();
+      containers.delete(id);
+    },
+    show(id, panelTitle) {
+      buildPane();
+      for (const [key, container] of containers) container.hidden = key !== id;
+      if (aiTab) aiTab.textContent = panelTitle;
+      const wasOpen = document.documentElement.classList.contains('rhwp-ref-open');
+      aiOpen = true;
+      view = 'ai';
+      if (wasOpen) { syncView(); } else { showPane(); }
+    },
+    hide() {
+      const hadFocus = !!aiBody?.contains(document.activeElement);
+      aiOpen = false;
+      for (const container of containers.values()) container.hidden = true;
+      if (current) { view = 'ref'; syncView(); render(); }
+      else hidePane();
+      if (hadFocus) document.getElementById('scroll-container')?.focus();
+    },
+    onCloseRequest(cb) { aiCloseCb = cb; },
+    onResize() { /* 폭은 참고 창 손잡이가 정한다 */ },
+  };
 }

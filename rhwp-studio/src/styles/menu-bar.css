@@ -240,6 +240,7 @@
   z-index: 1001;
 }
 
-.md-sub:not(.disabled):hover > .md-sub-panel {
+.md-sub:not(.disabled):hover > .md-sub-panel,
+.md-sub.sub-open:not(.disabled) > .md-sub-panel {
   display: block;
 }

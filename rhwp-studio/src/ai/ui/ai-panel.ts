@@ -6,6 +6,7 @@
  */
 import { t } from '@/i18n/index.ts';
 import { showConfirm } from '@/ui/confirm-dialog';
+import { rememberAppCopy } from '@/engine/ios-clipboard-keys';
 import type { AiContext } from '../ai-context.ts';
 import type { AgentRunResult } from '../agent/agent-loop.ts';
 import type { ChatController, ProposalOutcome, ProposalPresenter } from '../agent/chat-controller.ts';
@@ -26,7 +27,7 @@ export interface AiPanelHost {
 }
 
 /** 빠른 동작. 선택 영역이 있을 때만 보인다. 프롬프트는 사용자 말로 보낸다. */
-const QUICK_ACTIONS = ['summarize', 'explain', 'proofread'] as const;
+const QUICK_ACTIONS = ['refine', 'simplify', 'shorten', 'expand', 'proofread', 'summarize', 'explain'] as const;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -253,6 +254,17 @@ class AssistantView {
       const applyAll = button('dialog-btn ai-change-apply-all', t('ai.change.applyAll'), () => { onApplyAll(); decide(true); });
       const reject = button('dialog-btn ai-change-reject', t('ai.change.reject'), () => decide(false));
       actions.append(apply, applyAll, reject);
+      // iPad 수정판: 제안된 글을 바꾸지 않고 복사해 본문 다른 곳에 붙일 수도 있게 한다.
+      if (proposal.inserted.trim()) {
+        const copy = button('dialog-btn ai-change-copy', '복사', () => {
+          rememberAppCopy(proposal.inserted);
+          try { void navigator.clipboard?.writeText(proposal.inserted); } catch { /* 앱 안 붙이기용으로는 남아 있다 */ }
+          copy.textContent = '복사됨 ✓';
+          setTimeout(() => { copy.textContent = '복사'; }, 1800);
+        });
+        copy.title = '고친 글을 복사합니다. 본문에서 붙이기(⌘V)로 원하는 자리에 넣으세요.';
+        actions.append(copy);
+      }
       signal.addEventListener('abort', onAbort, { once: true });
       apply.focus();
     }
@@ -346,7 +358,7 @@ export class AiPanel {
     this.quick = el('div', 'ai-chat-quick');
     this.quick.hidden = true;
     for (const id of QUICK_ACTIONS) {
-      const quickButton = button('ai-quick-btn', t(`ai.quick.${id}`), () => { void this.send(t(`ai.quick.${id}.prompt`)); });
+      const quickButton = button('ai-quick-btn', t(`ai.quick.${id}`), () => { void this.send(t(`ai.quick.${id}.prompt`), t(`ai.quick.${id}`)); });
       quickButton.dataset.action = id;
       this.quick.append(quickButton);
     }
@@ -498,12 +510,13 @@ export class AiPanel {
     if (force || this.nearBottom()) this.log.scrollTop = this.log.scrollHeight;
   }
 
-  async send(rawText: string): Promise<void> {
+  async send(rawText: string, shownAs?: string): Promise<void> {
     const text = rawText.trim();
     if (!text || this.chat.busy || this.state !== 'ready') return;
     this.input.value = '';
     this.empty.hidden = true;
-    const userView = el('div', 'ai-msg ai-msg-user', text);
+    // 빠른 단추는 긴 지시문 대신 단추 이름만 대화에 보인다(지시문은 그대로 보낸다).
+    const userView = el('div', 'ai-msg ai-msg-user', shownAs ? `▸ ${shownAs}` : text);
     const answer = new AssistantView();
     this.log.append(userView, answer.root);
     this.scrollToEnd(true);

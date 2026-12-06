@@ -79,6 +79,21 @@ export class MenuBar {
 
   /** 드롭다운 항목·메뉴바 직접 버튼 클릭 → 커맨드 디스패치 + 닫기 */
   private setupItemClicks(): void {
+    // iPad 수정판: 하위 메뉴(배율·테마·단·머리말 …)는 마우스를 올려야 열리는 방식이라 손가락으로는
+    // 열리지 않을 때가 있다. 하위 메뉴 줄을 누르면 열고, 다시 누르면 닫는다.
+    this.container.addEventListener('click', (e) => {
+      const el = e.target as HTMLElement;
+      const sub = el.closest('.md-sub') as HTMLElement | null;
+      if (!sub) return;
+      // 하위 메뉴 안의 항목을 누른 경우는 아래의 명령 실행이 맡는다.
+      const panel = el.closest('.md-sub-panel');
+      if (panel && sub.contains(panel)) return;
+      if (sub.classList.contains('disabled')) return;
+      const willOpen = !sub.classList.contains('sub-open');
+      sub.parentElement?.querySelectorAll(':scope > .md-sub.sub-open').forEach((o) => o.classList.remove('sub-open'));
+      sub.classList.toggle('sub-open', willOpen);
+      e.stopPropagation();
+    }, true);
     this.container.addEventListener('click', (e) => {
       const target = (e.target as HTMLElement).closest(
         '.md-item[data-cmd], .menu-command[data-cmd]',
@@ -171,6 +186,7 @@ export class MenuBar {
   }
 
   private closeAll(): void {
+    this.container.querySelectorAll('.md-sub.sub-open').forEach((o) => o.classList.remove('sub-open'));
     this.openMenu?.classList.remove('open');
     this.openMenu = null;
   }

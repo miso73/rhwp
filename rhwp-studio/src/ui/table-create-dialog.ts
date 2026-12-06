@@ -160,18 +160,50 @@ export class TableCreateDialog {
       }
     }
 
-    grid.addEventListener('mousemove', (e: MouseEvent) => {
+    // iPad 수정판: 마우스를 올려 크기를 고르는 방식은 손가락으로는 첫 탭이 "올려 보기"로만 쓰여
+    // 표가 만들어지지 않는다. 누른 자리(좌표)로 바로 크기를 정하고, 손가락으로 끌면 미리 보인다.
+    grid.style.touchAction = 'none';
+    const cellAt = (e: { clientX: number; clientY: number }): [number, number] => {
       const rect = grid.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
       const col = Math.min(GRID_COLS - 1, Math.max(0, Math.floor(x / (CELL_SIZE + CELL_GAP))));
       const row = Math.min(GRID_ROWS - 1, Math.max(0, Math.floor(y / (CELL_SIZE + CELL_GAP))));
+      return [row, col];
+    };
+    const preview = (e: { clientX: number; clientY: number }) => {
+      const [row, col] = cellAt(e);
       if (row !== this.hoverRow || col !== this.hoverCol) {
         this.hoverRow = row;
         this.hoverCol = col;
         this.updateHighlight();
       }
+    };
+    const apply = (e: { clientX: number; clientY: number }) => {
+      const [row, col] = cellAt(e);
+      this.hide();
+      this.onApply?.(row + 1, col + 1);
+    };
+    let touchDown = false;
+    grid.addEventListener('pointermove', (e: PointerEvent) => preview(e));
+    grid.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') return;
+      touchDown = true;
+      grid.setPointerCapture?.(e.pointerId);
+      preview(e);
     });
+    grid.addEventListener('pointerup', (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' || !touchDown) return;
+      touchDown = false;
+      e.preventDefault();
+      // 손가락을 뗀 뒤 따라오는 마우스 흉내(mousedown/click)가 팝업 아래 본문에 닿아 캐럿을
+      // 옮기지 않도록 잠깐 삼킨다.
+      const swallow = (ev: Event) => { ev.preventDefault(); ev.stopPropagation(); };
+      for (const type of ['mousedown', 'mouseup', 'click']) document.addEventListener(type, swallow, true);
+      setTimeout(() => { for (const type of ['mousedown', 'mouseup', 'click']) document.removeEventListener(type, swallow, true); }, 650);
+      apply(e);
+    });
+    grid.addEventListener('pointercancel', () => { touchDown = false; });
 
     grid.addEventListener('mouseleave', () => {
       this.hoverRow = -1;
@@ -179,14 +211,10 @@ export class TableCreateDialog {
       this.updateHighlight();
     });
 
-    grid.addEventListener('click', () => {
-      if (this.hoverRow < 0 || this.hoverCol < 0) return;
-      const rows = this.hoverRow + 1;
-      const cols = this.hoverCol + 1;
-      this.hide();
-      if (this.onApply) {
-        this.onApply(rows, cols);
-      }
+    grid.addEventListener('click', (e: MouseEvent) => {
+      // 손가락은 pointerup 에서 이미 만들었다(팝업이 닫혀 있다).
+      if (!this.popup?.isConnected || this.popup.style.display === 'none') return;
+      apply(e);
     });
 
     gridWrap.appendChild(grid);

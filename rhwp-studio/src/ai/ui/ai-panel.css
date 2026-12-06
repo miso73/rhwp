@@ -98,6 +98,13 @@
   line-height: 1.5;
 }
 
+.ai-chat-empty { white-space: pre-line; }
+
+/* iPad: 손가락으로 누르기 쉬운 빠른 단추·제안 단추 */
+html.rhwp-ios .ai-quick-btn { min-height: 36px; padding: 6px 12px; font-size: 14px; }
+html.rhwp-ios .ai-change-actions .dialog-btn { min-height: 38px; padding: 0 14px; }
+html.rhwp-ios .ai-chat-input { font-size: 16px; }
+
 .ai-chat-empty[hidden] {
   display: none;
 }
@@ -322,7 +329,24 @@
 .ai-settings-check {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
+  /* 손가락으로 누르기 쉽게 줄 전체를 누르는 자리로 */
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  line-height: 1.4;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ai-settings-check input[type='checkbox'] {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--color-primary, #2b6cb0);
 }
 
 .ai-settings-warning {
@@ -331,8 +355,21 @@
   border-radius: var(--radius-sm);
   background: var(--color-bg-light);
   font-size: var(--font-size-sm);
-  line-height: 1.5;
+  line-height: 1.6;
   color: var(--color-text-secondary);
+  white-space: pre-line;
+}
+
+.ai-settings-keylink {
+  font-size: var(--font-size-sm);
+  color: var(--color-primary, #2b6cb0);
+  text-decoration: underline;
+  align-self: flex-start;
+}
+
+.ai-settings-actions .dialog-btn {
+  min-height: 40px;
+  padding: 0 14px;
 }
 
 .ai-settings-actions {

@@ -1,9 +1,10 @@
+import { installIosTouchBridge } from '@/engine/ios-touch-bridge';
 import { installIosCursorPad } from '@/view/ios-cursor-pad';
 import { installIosFontOffline } from '@/view/ios-font-offline';
 import { installUserFonts, pickFontFiles } from '@/view/user-fonts';
 import { installMacros } from '@/macro/macro-ui';
 import { installIosClipboardKeys } from '@/engine/ios-clipboard-keys';
-import { installReferencePane, refitEditorBody } from '@/view/reference-pane';
+import { createPaneSidePanelView, setAiOpener, installReferencePane, refitEditorBody } from '@/view/reference-pane';
 import { showToast as showMacroToast } from '@/ui/toast';
 import { installIosViewportFit } from '@/view/ios-viewport';
 import { DocumentOpenSession } from './core/document-open-session';
@@ -327,6 +328,7 @@ const commandServices: CommandServices = {
 };
 
 const dispatcher = new CommandDispatcher(registry, commandServices, eventBus);
+(window as any).__dispatcher = dispatcher; // iPad 수정판 점검용
 
 // 자동화 표면 — 외부 JavaScript 가 커맨드·메뉴를 다루는 자리. 실행은 메뉴·툴바·키보드와 같은
 // dispatcher 를 타므로 게이트가 갈리지 않는다. 메뉴 컨테이너는 이 시점에 아직 없을 수 있어
@@ -366,12 +368,11 @@ async function resolvePlugin(id: string): Promise<StudioPlugin> {
  * 오른쪽 패널 자리. embed 모드에는 두지 않는다 — 문서를 어디로 보낼지는 embed 호스트가 정한다.
  */
 const sidePanelRoot = document.getElementById('side-panel-host');
+// iPad 수정판: 오른쪽 패널(AI 도우미)은 참고 문서와 같은 오른쪽 창에 띄운다 — 손잡이로 폭을
+// 바꾸고, 왼쪽 편집 화면은 본문 맞춤으로 글자를 크게 둔다. 참고 문서와는 탭으로 오간다.
+void createDomSidePanelView;
 const sidePanels = chromeMode !== 'embed' && sidePanelRoot
-  ? new SidePanelController(createDomSidePanelView(
-    sidePanelRoot,
-    t('ui.sidePanel.close'),
-    () => document.getElementById('scroll-container')?.focus(),
-  ))
+  ? new SidePanelController(createPaneSidePanelView())
   : undefined;
 
 const plugins = new PluginHostRegistry({
@@ -1355,6 +1356,8 @@ function setupZoomControls(): void {
     dispatch: (cmd) => { dispatcher.dispatch(cmd); },
     toast: (text, ms) => showMacroToast({ message: text, durationMs: ms ?? 2500 }),
   });
+  // 손가락으로 도형·글상자 그리기, 개체·표 끌어 옮기기·크기 바꾸기.
+  installIosTouchBridge({ getInputHandler: () => inputHandler });
   installMacros({
     applyCharFormat: (props) => eventBus.emit('format-char', props),
     replaceAll: (items) => {
@@ -2491,9 +2494,50 @@ void initPromise.then(() => {
   // 호스트가 고른 플러그인만 가진다(`plugins.load('ai-assistant')` 로 직접 올릴 수는 있다).
   // 실패해도 편집기는 그대로 쓸 수 있어야 하므로 로그만 남긴다.
   if (__RHWP_AI__ && sidePanels && window.parent === window) {
-    plugins.load('ai-assistant').catch((error) => console.error('[main] AI 도우미 로드 실패', error));
+    plugins.load('ai-assistant')
+      .then(() => {
+        installAiRibbonButton();
+        setAiOpener(() => { dispatcher.dispatch('ext:ai.toggle-panel'); });
+      })
+      .catch((error) => console.error('[main] AI 도우미 로드 실패', error));
   }
 });
+
+/**
+ * iPad 수정판: 서식 줄 오른쪽(문단 정렬 다음)에 「AI」 단추를 둔다 — 도구 메뉴를 거치지 않고
+ * 오른쪽 창의 AI 도우미를 열고 닫는다. 선택한 글이 있으면 바로 다듬기 단추가 보인다.
+ */
+function installAiRibbonButton(): void {
+  if (document.getElementById('btn-ai')) return;
+  const host = document.querySelector('.sb-overflow-host');
+  const bar = host?.parentElement;
+  if (!bar) return;
+  if (!document.getElementById('rhwp-ai-btn-style')) {
+    const style = document.createElement('style');
+    style.id = 'rhwp-ai-btn-style';
+    style.textContent = `
+#btn-ai { margin-left: 10px; min-width: 52px; height: 32px; padding: 0 12px; border-radius: 8px; align-self: center;
+  border: 1px solid #5b4bd6; background: linear-gradient(135deg, #6a5cff, #2f80ed); color: #fff;
+  font: 800 15px/1 system-ui, -apple-system, sans-serif; letter-spacing: .5px; cursor: pointer; flex: none; }
+#btn-ai:hover { filter: brightness(1.08); }
+#btn-ai.on { background: #fff; color: #4b3fd0; }
+`;
+    document.head.appendChild(style);
+  }
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'btn-ai';
+  btn.textContent = 'AI';
+  btn.title = 'AI 도우미 열기/닫기';
+  btn.setAttribute('aria-label', 'AI 도우미');
+  // 편집기의 선택(블록)을 잃지 않게 누를 때 포커스를 빼앗지 않는다.
+  btn.addEventListener('mousedown', (e) => e.preventDefault());
+  btn.addEventListener('click', () => { dispatcher.dispatch('ext:ai.toggle-panel'); sync(); });
+  const sync = () => btn.classList.toggle('on', document.querySelector('#rhwp-ref-pane[data-view="ai"]') !== null
+    && document.documentElement.classList.contains('rhwp-ref-open'));
+  eventBus.on('command-state-changed', sync);
+  bar.insertBefore(btn, host!.nextSibling);
+}
 
 installEmbedRuntime({
   hostWindow: window,

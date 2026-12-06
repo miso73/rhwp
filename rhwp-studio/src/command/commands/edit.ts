@@ -1,3 +1,5 @@
+import { showToast } from '@/ui/toast';
+import { copyOrCut, paste as iosPaste, isIosApp } from '@/engine/ios-clipboard-keys';
 import type { CommandDef } from '../types';
 import { FieldEditDialog } from '@/ui/field-edit-dialog';
 import { FindDialog, navigateToSearchHit } from '@/ui/find-dialog';
@@ -45,7 +47,10 @@ export const editCommands: CommandDef[] = [
     shortcutLabel: 'Ctrl+X',
     canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && (ctx.hasSelection || ctx.inPictureObjectSelection || ctx.inTableObjectSelection),
     execute(services) {
-      services.getInputHandler()?.performCut();
+      // iPad: 리본 단추·메뉴에서는 브라우저 복사 명령이 막혀 있어 앱 클립보드 경로로 처리한다.
+      const ih = services.getInputHandler();
+      if (ih && isIosApp()) { copyOrCut(ih, true); return; }
+      ih?.performCut();
     },
   },
   {
@@ -55,7 +60,9 @@ export const editCommands: CommandDef[] = [
     shortcutLabel: 'Ctrl+C',
     canExecute: (ctx) => ctx.hasDocument && (ctx.hasSelection || ctx.inPictureObjectSelection || ctx.inTableObjectSelection),
     execute(services) {
-      services.getInputHandler()?.performCopy();
+      const ih = services.getInputHandler();
+      if (ih && isIosApp()) { copyOrCut(ih, false); return; }
+      ih?.performCopy();
     },
   },
   {
@@ -65,7 +72,12 @@ export const editCommands: CommandDef[] = [
     shortcutLabel: 'Ctrl+V',
     canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
     execute(services) {
-      services.getInputHandler()?.performPaste();
+      const ih = services.getInputHandler();
+      if (ih && isIosApp()) {
+        void iosPaste(ih, { toast: (message, ms) => showToast({ message, durationMs: ms }) });
+        return;
+      }
+      ih?.performPaste();
     },
   },
   {

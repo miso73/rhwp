@@ -1057,7 +1057,7 @@ async function runPdfPrint(services: CommandServices): Promise<void> {
  * 공유(파일에 저장·메일 등) 또는 내려받기로 넘긴다. 만드는 데 시간이 걸려 사용자 탭의
  * 허용 시간이 지나므로, 완성 뒤 "저장" 단추를 한 번 더 누르게 한다(iOS 공유 시트 조건).
  */
-async function runPdfExport(services: CommandServices): Promise<void> {
+async function runPdfExport(services: CommandServices, purpose: 'save' | 'print' = 'save'): Promise<void> {
   if (!beginPrintJob()) return;
   const overlay = document.createElement('div');
   overlay.className = 'rhwp-pdf-export';
@@ -1066,7 +1066,7 @@ async function runPdfExport(services: CommandServices): Promise<void> {
   box.style.cssText = 'background:var(--color-surface,#fff);color:var(--color-text,#222);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.3);padding:22px 24px;min-width:300px;max-width:420px;font:15px system-ui,-apple-system,sans-serif;';
   const title = document.createElement('div');
   title.style.cssText = 'font-weight:700;font-size:17px;margin-bottom:10px;';
-  title.textContent = 'PDF로 저장';
+  title.textContent = purpose === 'print' ? '인쇄' : 'PDF로 저장';
   const msg = document.createElement('div');
   msg.className = 'rhwp-pdf-export-msg';
   msg.style.cssText = 'line-height:1.6;margin-bottom:16px;';
@@ -1109,7 +1109,9 @@ async function runPdfExport(services: CommandServices): Promise<void> {
     const sizeText = mb >= 1 ? `${mb.toFixed(1)}MB` : `${Math.max(1, Math.round(result.blob.size / 1024))}KB`;
     msg.innerHTML = '';
     const line1 = document.createElement('div');
-    line1.textContent = `PDF가 준비되었습니다. (${result.pageCount}쪽, ${sizeText})`;
+    line1.textContent = purpose === 'print'
+      ? `인쇄할 준비가 되었습니다. (${result.pageCount}쪽) 「인쇄하기」를 누른 뒤 공유 창에서 「프린트」를 고르세요.`
+      : `PDF가 준비되었습니다. (${result.pageCount}쪽, ${sizeText})`;
     const line2 = document.createElement('div');
     line2.style.cssText = 'font-size:13px;opacity:.75;margin-top:4px;word-break:break-all;';
     line2.textContent = result.fileName;
@@ -1129,7 +1131,7 @@ async function runPdfExport(services: CommandServices): Promise<void> {
     });
     btns.append(closeBtn, dlBtn);
     if (canShareFile) {
-      const shareBtn = mkBtn('공유 · 파일에 저장', true);
+      const shareBtn = mkBtn(purpose === 'print' ? '인쇄하기' : '공유 · 파일에 저장', true);
       shareBtn.addEventListener('click', async () => {
         try {
           await nav.share({ files: [file], title: result.fileName });
@@ -1367,6 +1369,8 @@ export const fileCommands: CommandDef[] = [
     shortcutLabel: 'Ctrl+P',
     canExecute: (ctx) => ctx.hasDocument,
     async execute(services) {
+      // iPad 홈 화면 앱은 인쇄 미리보기 새 창을 막는다 — PDF 를 만들어 공유 창의 「프린트」로 보낸다.
+      if (isIosApp()) { await runPdfExport(services, 'print'); return; }
       await runPrintPreview(services);
     },
   },
