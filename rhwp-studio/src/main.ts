@@ -1,5 +1,6 @@
 import { installAppUpdateNotice } from '@/view/app-update-notice';
 import { installIosTouchBridge } from '@/engine/ios-touch-bridge';
+import { installIosFocusKeeper } from '@/engine/ios-focus-keeper';
 import { installIosCursorPad } from '@/view/ios-cursor-pad';
 import { installIosFontOffline } from '@/view/ios-font-offline';
 import { installUserFonts, pickFontFiles } from '@/view/user-fonts';
@@ -1362,6 +1363,7 @@ function setupZoomControls(): void {
   });
   // 손가락으로 도형·글상자 그리기, 개체·표 끌어 옮기기·크기 바꾸기.
   installIosTouchBridge({ getInputHandler: () => inputHandler });
+  installIosFocusKeeper({ getInputHandler: () => inputHandler });
   installMacros({
     applyCharFormat: (props) => eventBus.emit('format-char', props),
     replaceAll: (items) => {
