@@ -37,6 +37,8 @@ export interface ReferenceHost {
   setHorizontalLock?(fn: (() => number | null) | null): void;
   /** 편집 문서의 캐럿 자리에 글을 넣는다(붙이기와 같은 경로·되돌리기 가능). */
   insertText(text: string): void;
+  /** 쪽 맞춤·폭 맞춤을 지금 창 크기로 다시 계산해 적용한다(좁은 창에서 넓어졌을 때). */
+  applyFit?(mode: 'fitWidth' | 'fitPage'): void;
 }
 
 const WIDTH_KEY = 'rhwp-ref-pane-width';
@@ -82,6 +84,64 @@ let aiOpener: (() => void) | null = null;
 export function setAiOpener(fn: () => void): void { aiOpener = fn; if (pane) syncView(); }
 /** 참고 문서나 AI 도우미 중 하나라도 오른쪽 창에 떠 있는가 — 본문 맞춤은 이때만 */
 function paneActive(): boolean { return !!current || aiOpen; }
+
+/**
+ * [iPad fix27] 창이 화면보다 좁은가 — iPad 화면 나누기·창 모드로 다른 앱과 나란히 놓으면
+ * 편집 화면 오른쪽이 잘린다. 이때는 참고 창이 없어도 본문 맞춤을 한다.
+ */
+function narrowWindow(): boolean {
+  if (!document.documentElement.classList.contains('rhwp-ios')) return false;
+  const a = screen.width;
+  const b = screen.height;
+  if (!a || !b) return false;
+  const type = (screen as unknown as { orientation?: { type?: string } }).orientation?.type;
+  const land = type ? type.startsWith('landscape') : window.innerWidth > window.innerHeight;
+  const full = land ? Math.max(a, b) : Math.min(a, b);
+  return window.innerWidth < full - 40;
+}
+/** 좁은 창의 본문 맞춤을 쓸지 — 사용자가 직접 배율을 바꾸면 끄고, 창 폭이 다시 바뀌면 켠다. */
+let winFit = true;
+let wasNarrow = false;
+let lastWinW = 0;
+/** 본문 맞춤을 할 자리인가(오른쪽 창이 떠 있거나 창이 좁음) */
+function fitContext(): boolean { return paneActive() || narrowWindow(); }
+/** 지금 본문 맞춤을 해야 하는가 */
+function fitWanted(): boolean {
+  // 좁은 창 맞춤은 syncWindowFit 이 좁아진 것을 받아 원래 배율을 적어 둔 뒤부터만 한다.
+  return paneActive() ? bodyFit : (wasNarrow && narrowWindow() && winFit);
+}
+
+/** 창 폭이 바뀔 때 — 좁아지면 본문 맞춤, 다시 넓어지면 원래 배율로 되돌린다. */
+function syncWindowFit(): void {
+  const narrow = narrowWindow();
+  const w = window.innerWidth;
+  if (paneActive()) { wasNarrow = narrow; lastWinW = w; return; }
+  if (narrow && !wasNarrow) {
+    wasNarrow = true;
+    winFit = true;
+    if (!savedZoom) savedZoom = host?.getZoom() ?? null;
+    scheduleBodyFit(150);
+  } else if (!narrow && wasNarrow) {
+    wasNarrow = false;
+    if (alignTimer) { clearTimeout(alignTimer); alignTimer = null; }
+    const back = winFit ? savedZoom : null;
+    winFit = true;
+    savedZoom = null;
+    fitActive = false;
+    host?.setHorizontalLock?.(null);
+    document.documentElement.classList.remove('rhwp-body-fit');
+    if (back && host) {
+      if (back.mode !== 'none' && host.applyFit) {
+        const mode = back.mode;
+        setTimeout(() => host?.applyFit?.(mode), 60);
+      } else host.setZoom(back.zoom, back.mode);
+    }
+  } else if (narrow && Math.abs(w - lastWinW) > 2) {
+    winFit = true;
+    scheduleBodyFit(150);
+  }
+  lastWinW = w;
+}
 /** 참고 창에서 마지막으로 고른 글 / 복사한 글 */
 let paneSelection = '';
 let lastCopied = '';
@@ -121,7 +181,7 @@ html.rhwp-ios.rhwp-standalone #rhwp-ref-pane { top: calc(env(safe-area-inset-top
   color: #555; font: 700 18px/64px system-ui, sans-serif; text-align: center; }
 #rhwp-ref-pane .rp-grip.dragging::after { background: #1463ff; color: #fff; border-color: #1463ff; }
 /* 본문 맞춤: 쪽 여백을 화면 밖으로 두고 본문만 꽉 차게 — 옆으로 밀리지 않게 가로 스크롤은 막는다 */
-html.rhwp-ref-open.rhwp-body-fit #scroll-container { overflow-x: hidden !important; overscroll-behavior-x: none; touch-action: pan-y pinch-zoom; }
+html.rhwp-body-fit #scroll-container { overflow-x: hidden !important; overscroll-behavior-x: none; touch-action: pan-y pinch-zoom; }
 #rhwp-ref-pane .rp-empty { color: #666; padding: 20px; line-height: 1.6; }
 #rhwp-ref-pane .rp-tabs { display: flex; gap: 4px; flex: 1 1 auto; min-width: 0; }
 #rhwp-ref-pane .rp-tabs button { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -298,6 +358,15 @@ function hidePane(): void {
   document.documentElement.classList.remove('rhwp-ref-open');
   if (pane) pane.style.display = 'none';
   observer?.disconnect();
+  if (narrowWindow()) {
+    // 창이 좁으면 원래 배율로 돌리지 않고 넓어진 편집 화면에 본문을 다시 맞춘다.
+    wasNarrow = true;
+    winFit = true;
+    lastWinW = window.innerWidth;
+    relayoutEditor();
+    scheduleBodyFit(200);
+    return;
+  }
   restoreZoom();
   savedZoom = null;
   relayoutEditor();
@@ -309,12 +378,13 @@ function syncBodyFitBtn(): void {
 
 /** 본문 맞춤을 켜고(단추·저장 상태 포함) 맞춘다. */
 function enableBodyFit(ms = 0): void {
-  if (!paneActive()) return;
+  if (!fitContext()) return;
   if (alignTimer) clearTimeout(alignTimer);
   // 켜는 일은 실제로 맞출 때 한다 — 그 사이 다른 배율 변경이 맞춤을 꺼도 다시 켜지게.
   alignTimer = setTimeout(() => {
     alignTimer = null;
-    if (!bodyFit) {
+    if (!paneActive()) winFit = true;
+    else if (!bodyFit) {
       bodyFit = true;
       try { localStorage.setItem(BODYFIT_KEY, 'on'); } catch { /* 무시 */ }
       syncBodyFitBtn();
@@ -336,7 +406,7 @@ function fitTarget(): number | null {
 
 /** 왼쪽 편집 화면 배율을 본문 폭에 맞추고, 왼쪽 여백만큼 옆으로 옮겨 본문이 꽉 차게 한다. */
 function applyBodyFit(): void {
-  if (!bodyFit || !paneActive() || !host) return;
+  if (!fitWanted() || !host) return;
   const sc = document.getElementById('scroll-container');
   const body = host.getBody();
   if (!sc || !body || body.right - body.left <= 0) return;
@@ -352,23 +422,28 @@ function applyBodyFit(): void {
   if (!cur || Math.abs(cur.zoom - zoom) > 0.005) host.setZoom(zoom, 'none');
   // 새 배율로 다시 배치된 뒤 가로 위치를 맞춘다. 그 뒤로는 가드가 같은 계산으로 지킨다.
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (!bodyFit || !paneActive()) return;
+    if (!fitWanted()) return;
     fitActive = true;
-    host?.setHorizontalLock?.(() => (fitActive && bodyFit && paneActive() ? fitTarget() : null));
+    host?.setHorizontalLock?.(() => (fitActive && fitWanted() ? fitTarget() : null));
     keepFit(sc);
   }));
 }
 
 /** 본문 맞춤 중 가로 위치를 목표에 둔다. 사용자가 배율을 바꿨으면 맞춤을 끄고 단추에도 보인다. */
 function keepFit(sc: HTMLElement): void {
-  if (!fitActive || !bodyFit || !paneActive()) return;
+  if (!fitActive || !fitWanted()) return;
   const z = host?.getZoom()?.zoom ?? fitZoom;
   if (Math.abs(z - fitZoom) > 0.005) {
     // 핀치·배율 막대·폭/쪽 맞춤 단추로 배율을 바꿈 — 본문 맞춤을 풀고 단추를 꺼서 보여 준다.
     // 다시 누르면 본문 맞춤으로 돌아온다.
     fitActive = false;
-    bodyFit = false;
-    syncBodyFitBtn();
+    if (paneActive()) {
+      bodyFit = false;
+      syncBodyFitBtn();
+    } else {
+      // 좁은 창에서 직접 배율을 바꿈 — 창 폭이 다시 바뀌거나 폭 맞춤을 누르면 돌아온다.
+      winFit = false;
+    }
     host?.setHorizontalLock?.(null);
     document.documentElement.classList.remove('rhwp-body-fit');
     return;
@@ -411,7 +486,7 @@ function installScrollGuard(sc: HTMLElement): void {
   host?.onZoomChanged?.(() => requestAnimationFrame(fix));
   // 편집 화면 폭이 바뀌면(창·참고 창 폭·화면 회전) 본문 폭에 다시 맞춘다.
   new ResizeObserver(() => {
-    if (!bodyFit || !paneActive() || !document.documentElement.classList.contains('rhwp-ref-open')) return;
+    if (!fitWanted()) return;
     if (Math.abs(sc.clientWidth - fitWidth) > 2) scheduleBodyFit(120);
     else requestAnimationFrame(fix);
   }).observe(sc);
@@ -579,7 +654,14 @@ async function swapWithEditor(): Promise<void> {
 
 /** 편집 창에 다른 문서가 열린 뒤 본문 맞춤을 다시 한다. */
 export function refitEditorBody(): void {
-  if (paneActive()) scheduleBodyFit(300);
+  syncWindowFit();
+  // 문서를 열며 배율이 바뀐 것은 사용자가 바꾼 것이 아니다 — 좁은 창 맞춤을 다시 켠다.
+  if (!paneActive() && narrowWindow()) winFit = true;
+  if (fitContext()) {
+    // 다시 맞출 때까지 지키기를 멈춘다 — 열기 중의 배율 변경을 사용자의 배율 변경으로 보지 않게.
+    fitActive = false;
+    scheduleBodyFit(300);
+  }
 }
 
 function selectionInPane(): string {
@@ -655,10 +737,11 @@ export function isReferenceOpen(): boolean {
 
 export function installReferencePane(h: ReferenceHost): void {
   host = h;
+  css();
   installClipboard();
   // 나란히 보기 중의 '폭 맞춤'은 쪽 전체 폭이 아니라 본문 맞춤으로(글자가 너무 작아지지 않게).
   document.addEventListener('click', (e) => {
-    if (!paneActive()) return;
+    if (!fitContext()) return;
     const t = e.target as HTMLElement | null;
     if (t?.closest?.('#sb-zoom-fit-width')) {
       e.preventDefault();
@@ -683,6 +766,15 @@ export function installReferencePane(h: ReferenceHost): void {
     dropdown.insertBefore(item, openItem?.nextSibling ?? null);
   }
   let lastW = window.innerWidth;
+  // 창 폭이 바뀌면(화면 나누기·창 크기 조절·회전) 좁은 창의 본문 맞춤을 맞추거나 푼다.
+  let winTimer: ReturnType<typeof setTimeout> | null = null;
+  const onWin = () => {
+    if (winTimer) clearTimeout(winTimer);
+    winTimer = setTimeout(() => { winTimer = null; syncWindowFit(); }, 180);
+  };
+  window.addEventListener('resize', onWin);
+  window.addEventListener('orientationchange', onWin);
+  window.visualViewport?.addEventListener('resize', onWin);
   window.addEventListener('resize', () => {
     if (!paneActive()) return;
     if (window.innerWidth !== lastW) { lastW = window.innerWidth; scheduleBodyFit(300); }

@@ -1309,6 +1309,7 @@ function setupZoomControls(): void {
       return vm ? { zoom: vm.getZoom(), mode: vm.getZoomFitMode() } : null;
     },
     setZoom: (zoom, mode = 'none') => { canvasView?.getViewportManager().setZoom(zoom, undefined, mode); },
+    applyFit: (mode) => { dispatcher.dispatch(mode === 'fitPage' ? 'view:zoom-fit-page' : 'view:zoom-fit-width'); },
     insertText: (text) => {
       const ih = inputHandler as any;
       if (!ih || !text) return;
@@ -1759,6 +1760,8 @@ async function initializeDocument(
     signal.throwIfAborted();
     // 쪽 크기를 알 수 있는 첫 시점이다 — 저장된 맞춤은 이 문서의 쪽으로 다시 계산한다.
     applySavedZoomFitMode(savedZoomFitMode);
+    // [iPad fix27] 좁은 창(화면 나누기)이면 열린 문서를 본문 폭에 다시 맞춘다.
+    refitEditorBody();
     prepareCanvasKitLocalFonts(docInfo.fontsUsed);
     console.log('[initDoc] 5. toolbar setEnabled');
     await updateLoadProgress(90, '도구 모음 준비 중...', signal, msg);
