@@ -16,22 +16,52 @@ export function installIosViewportFit(onResized: () => void): void {
   if (!vv || !root.classList.contains('rhwp-ios')) return;
 
   let last = -1;
+  let lastKbd: boolean | null = null;
+  let lastPad: boolean | null = null;
+  /** 지금 글자 입력을 받는 칸이 있는가 — 없으면 가상 키보드도 떠 있을 수 없다. */
+  const typingTarget = (): Element | null => {
+    const a = document.activeElement as HTMLElement | null;
+    if (!a || a === document.body || a === document.documentElement) return null;
+    if (a.isContentEditable) return a;
+    if (a instanceof HTMLTextAreaElement) return a;
+    if (a instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit', 'range', 'color', 'file'].includes(a.type)) return a;
+    return null;
+  };
   const apply = () => {
-    // 사용자가 손가락으로 화면 자체를 확대한 상태에서는 건드리지 않는다.
-    if (Math.abs((vv.scale || 1) - 1) > 0.01) return;
-    if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
-    const h = Math.round(vv.height);
-    if (h <= 0 || h === last) return;
+    const full = Math.max(window.innerHeight, document.documentElement.clientHeight);
+    const target = typingTarget();
+    let h = Math.round(vv.height);
+    // 사용자가 손가락으로 화면 자체를 확대한 상태에서는 높이를 건드리지 않는다.
+    const zoomed = Math.abs((vv.scale || 1) - 1) > 0.01;
+    if (!zoomed && (window.scrollX !== 0 || window.scrollY !== 0)) window.scrollTo(0, 0);
+    // iPadOS 가 키보드를 내린 뒤 보이는 높이를 늦게(또는 아예) 알려 주지 않는 일이 있다
+    // (홈 화면 앱·하드웨어 키보드 연결 때). 입력칸에 초점이 없으면 키보드는 내려간 것이다.
+    if (!target && h < full * 0.8) h = full;
+    const kbd = h < full * 0.8;
+    // 커서 이동 막대는 문서 편집 칸에 입력 중이고 키보드가 떠 있을 때만 — AI 입력칸·대화상자
+    // 입력칸에 쓸 때나 키보드를 내린 뒤에는 보이지 않게 한다.
+    const pad = kbd && target?.getAttribute('aria-label') === '문서 편집 입력';
+    if (pad !== lastPad) { lastPad = pad; root.classList.toggle('rhwp-pad', pad); }
+    if (zoomed || h <= 0 || (h === last && kbd === lastKbd)) return;
     last = h;
+    lastKbd = kbd;
     root.style.setProperty('--rhwp-vvh', `${h}px`);
     // 가상 키보드가 올라오면(보이는 높이가 크게 줄면) 큰 아이콘 도구 상자를 잠시 숨겨
     // 키보드 위에 편집 줄이 더 많이 보이게 한다.
-    const full = Math.max(window.innerHeight, document.documentElement.clientHeight);
-    root.classList.toggle('rhwp-kbd', h < full * 0.8);
+    root.classList.toggle('rhwp-kbd', kbd);
     requestAnimationFrame(() => requestAnimationFrame(onResized));
   };
+  const later = () => { for (const ms of [0, 120, 400, 900]) setTimeout(apply, ms); };
   vv.addEventListener('resize', apply);
   vv.addEventListener('scroll', apply);
+  window.addEventListener('resize', later);
+  window.addEventListener('orientationchange', later);
+  window.addEventListener('pageshow', later);
+  document.addEventListener('visibilitychange', later);
+  document.addEventListener('focusin', later, true);
+  document.addEventListener('focusout', later, true);
+  // 키보드가 떠 있다고 보는 동안에는 가볍게 다시 확인한다(알림을 놓쳐 막대가 남지 않게).
+  setInterval(() => { if (root.classList.contains('rhwp-kbd') || root.classList.contains('rhwp-pad')) apply(); }, 700);
   apply();
 
   installDebugOverlay(vv);

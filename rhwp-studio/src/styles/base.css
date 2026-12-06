@@ -308,7 +308,7 @@ html.rhwp-ios.rhwp-kbd #scroll-container .caret {
 #rhwp-cursor-pad {
   display: none;
 }
-html.rhwp-ios.rhwp-kbd #rhwp-cursor-pad {
+html.rhwp-ios.rhwp-kbd.rhwp-pad #rhwp-cursor-pad {
   display: flex;
   justify-content: center;
   align-items: center;
@@ -339,6 +339,10 @@ html.rhwp-ios.rhwp-kbd #rhwp-cursor-pad {
   color: #fff;
   font: 600 17px/1 system-ui, -apple-system, sans-serif;
   touch-action: none;
+}
+#rhwp-cursor-pad .rcp-close {
+  margin-left: 14px;
+  opacity: 0.85;
 }
 #rhwp-cursor-pad .rcp-drag {
   min-width: 220px;

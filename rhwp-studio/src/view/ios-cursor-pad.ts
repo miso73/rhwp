@@ -45,6 +45,7 @@ export function installIosCursorPad(navigate: (key: NavKey) => void): void {
     mk('▼', '아래 줄', 'ArrowDown'),
     mk('▶', '오른쪽 한 칸', 'ArrowRight'),
     mk('⇥', '줄 끝', 'End'),
+    mk('⌄', '키보드와 이 막대 닫기', null, 'rcp-close'),
   );
   document.body.appendChild(pad);
 
@@ -65,6 +66,12 @@ export function installIosCursorPad(navigate: (key: NavKey) => void): void {
     stop(e);
     const target = (e.target as HTMLElement).closest('.rcp-btn') as HTMLElement | null;
     if (!target) return;
+    if (target.classList.contains('rcp-close')) {
+      // 안전장치: 키보드를 내린 뒤에도 막대가 남아 있으면 눌러서 닫는다(편집 칸 초점을 놓는다).
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      document.documentElement.classList.remove('rhwp-pad');
+      return;
+    }
     target.classList.add('rcp-active');
     try { pad.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
     if (target.classList.contains('rcp-drag')) {

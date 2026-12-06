@@ -2515,25 +2515,24 @@ function installAiRibbonButton(): void {
   if (!document.getElementById('rhwp-ai-btn-style')) {
     const style = document.createElement('style');
     style.id = 'rhwp-ai-btn-style';
+    // 다른 서식 단추와 같은 모양(배경 없음, 눌렀을 때만 표시) — 글자만 조금 굵게.
     style.textContent = `
-#btn-ai { margin-left: 10px; min-width: 52px; height: 32px; padding: 0 12px; border-radius: 8px; align-self: center;
-  border: 1px solid #5b4bd6; background: linear-gradient(135deg, #6a5cff, #2f80ed); color: #fff;
-  font: 800 15px/1 system-ui, -apple-system, sans-serif; letter-spacing: .5px; cursor: pointer; flex: none; }
-#btn-ai:hover { filter: brightness(1.08); }
-#btn-ai.on { background: #fff; color: #4b3fd0; }
+#btn-ai.sb-btn { width: auto; min-width: 36px; padding: 0 8px; margin-left: 6px; align-self: center;
+  font: 700 14px/1 system-ui, -apple-system, sans-serif; letter-spacing: .3px; color: var(--color-text); }
 `;
     document.head.appendChild(style);
   }
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.id = 'btn-ai';
+  btn.className = 'sb-btn';
   btn.textContent = 'AI';
   btn.title = 'AI 도우미 열기/닫기';
   btn.setAttribute('aria-label', 'AI 도우미');
   // 편집기의 선택(블록)을 잃지 않게 누를 때 포커스를 빼앗지 않는다.
   btn.addEventListener('mousedown', (e) => e.preventDefault());
   btn.addEventListener('click', () => { dispatcher.dispatch('ext:ai.toggle-panel'); sync(); });
-  const sync = () => btn.classList.toggle('on', document.querySelector('#rhwp-ref-pane[data-view="ai"]') !== null
+  const sync = () => btn.classList.toggle('active', document.querySelector('#rhwp-ref-pane[data-view="ai"]') !== null
     && document.documentElement.classList.contains('rhwp-ref-open'));
   eventBus.on('command-state-changed', sync);
   bar.insertBefore(btn, host!.nextSibling);
