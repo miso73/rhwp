@@ -167,7 +167,8 @@ html.rhwp-ios.rhwp-standalone #rhwp-ref-pane { top: calc(env(safe-area-inset-top
 #rhwp-ref-pane .rp-tools button { flex: 0 0 auto; }
 #rhwp-ref-pane .rp-sep { flex: 0 0 1px; align-self: stretch; margin: 4px 2px; background: #cfd3da; }
 #rhwp-ref-pane button { min-width: 36px; min-height: 34px; padding: 0 8px; border: 1px solid #c3c7cf; border-radius: 6px; background: #fff; font: 13px system-ui, sans-serif; cursor: pointer; color: #222; }
-#rhwp-ref-pane button.on { background: #1463ff; color: #fff; border-color: #1463ff; }
+/* 눌린 단추는 리본의 눌린 단추와 같은 회색 — 파란색은 문서 작업에 거슬려서 쓰지 않는다 */
+#rhwp-ref-pane button.on { background: var(--ui-active, #c8c8c8); color: var(--color-text, #222); border-color: var(--ui-border-strong, #8a8f98); font-weight: 600; }
 #rhwp-ref-pane .rp-bodywrap { flex: 1; min-height: 0; position: relative; display: flex; }
 #rhwp-ref-pane .rp-body { flex: 1; min-width: 0; overflow: auto; -webkit-overflow-scrolling: touch; padding: 8px; }
 #rhwp-ref-pane .rp-page { display: block; margin: 0 auto 8px; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
@@ -179,7 +180,7 @@ html.rhwp-ios.rhwp-standalone #rhwp-ref-pane { top: calc(env(safe-area-inset-top
 #rhwp-ref-pane .rp-grip::after { content: '⋮'; position: absolute; left: 4px; top: 50%; width: 24px; height: 64px; margin-top: -32px;
   border-radius: 12px; background: #fff; border: 1px solid #9aa0ab; box-shadow: 0 1px 4px rgba(0,0,0,.2);
   color: #555; font: 700 18px/64px system-ui, sans-serif; text-align: center; }
-#rhwp-ref-pane .rp-grip.dragging::after { background: #1463ff; color: #fff; border-color: #1463ff; }
+#rhwp-ref-pane .rp-grip.dragging::after { background: var(--ui-active, #c8c8c8); color: #222; border-color: var(--ui-border-strong, #8a8f98); }
 /* 본문 맞춤: 쪽 여백을 화면 밖으로 두고 본문만 꽉 차게 — 옆으로 밀리지 않게 가로 스크롤은 막는다 */
 html.rhwp-body-fit #scroll-container { overflow-x: hidden !important; overscroll-behavior-x: none; touch-action: pan-y pinch-zoom; }
 #rhwp-ref-pane .rp-empty { color: #666; padding: 20px; line-height: 1.6; }
