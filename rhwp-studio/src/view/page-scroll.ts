@@ -23,7 +23,12 @@ const EPSILON = 0.5;
  * 여백부터 보인다. 그리드 모드에서는 한 행의 쪽들이 같은 offset 을 가지므로 행 값이다.
  */
 function rowTop(virtualScroll: VirtualScroll, pageIdx: number): number {
-  return virtualScroll.getPageOffset(pageIdx) - virtualScroll.gap;
+  // 쪽 윤곽 끄기에서는 잘라 낸 뒤 화면에 보이는 위쪽. (가짜 배치에는 없을 수 있다)
+  const vs = virtualScroll as Partial<VirtualScroll>;
+  const top = typeof vs.getPageVisualTop === 'function'
+    ? vs.getPageVisualTop.call(virtualScroll, pageIdx)
+    : virtualScroll.getPageOffset(pageIdx);
+  return top - virtualScroll.gap;
 }
 
 /** 스크롤 가능한 최대 위치. 이 아래로는 문서가 없다. */

@@ -120,6 +120,8 @@ export class CanvasView {
   private pageArrangement: PageArrangement;
   private pageMovement: PageMovementSettings;
   private pages: PageInfo[] = [];
+  /** [iPad fix30] 쪽 윤곽(한컴 「보기 > 쪽 윤곽」). 끄면 위아래 여백·머리말·꼬리말을 숨기고 본문만 잇는다. */
+  private pageOutline = true;
   private currentVisiblePages: number[] = [];
   private currentRetainedPages: number[] = [];
   private editingPageIndex: number | null = null;
@@ -592,6 +594,8 @@ export class CanvasView {
   private recalcLayout(): void {
     const zoom = this.viewportManager.getZoom();
     const viewport = this.viewportManager.getViewportSize();
+    const vsDraft = this.virtualScroll as Partial<VirtualScroll>;
+    if (typeof vsDraft.setDraftCuts === 'function') vsDraft.setDraftCuts.call(this.virtualScroll, this.computeDraftCuts());
     this.virtualScroll.setPageDimensions(
       this.pages,
       zoom,
@@ -622,9 +626,73 @@ export class CanvasView {
     }
   }
 
+  /** 쪽 윤곽 끄기에서 쪽마다 잘라 낼 위·아래(100% px). 쪽 윤곽을 보이거나 머리말 편집 중이면 null. */
+  private computeDraftCuts(): Array<{ top: number; bottom: number }> | null {
+    if (this.pageOutline !== false || this.headerFooterEditState || this.pages.length === 0) return null;
+    return this.pages.map((p) => {
+      const top = p.headerArea
+        ? p.headerArea.y + p.headerArea.height
+        : (p.marginTop ?? 0) + (p.marginHeader ?? 0);
+      const bottom = p.footerArea
+        ? p.height - p.footerArea.y
+        : (p.marginBottom ?? 0) + (p.marginFooter ?? 0);
+      const t = Number.isFinite(top) ? Math.max(0, top) : 0;
+      const b = Number.isFinite(bottom) ? Math.max(0, bottom) : 0;
+      // 본문이 남지 않을 만큼 잘라 내지 않는다
+      if (t + b >= p.height - 10) return { top: 0, bottom: 0 };
+      return { top: t, bottom: b };
+    });
+  }
+
+  /** 쪽 윤곽 끄기: 본문 밖(위아래)을 잘라 보이게 한다. `renderedZoom` 은 그 요소가 그려진 배율. */
+  private applyDraftClip(element: HTMLElement, pageIdx: number, renderedZoom: number): void {
+    const vs = this.virtualScroll as Partial<VirtualScroll>;
+    const clip = typeof vs.getPageClip === 'function' ? vs.getPageClip.call(this.virtualScroll, pageIdx, renderedZoom) : null;
+    // 쪽 윤곽을 보이는 평소에는 style 을 건드리지 않는다(잘라 냈던 것을 풀 때만 지운다).
+    if (!clip) {
+      if (element.style.clipPath) element.style.clipPath = '';
+      return;
+    }
+    element.style.clipPath = `inset(${clip.top}px 0px ${clip.bottom}px 0px)`;
+  }
+
+  /** 쪽이 화면에서 시작하는 자리(쪽 윤곽 끄기에서는 잘라 낸 뒤). 테스트용 가짜 배치에도 견딘다. */
+  private pageVisualTop(pageIdx: number): number {
+    const vs = this.virtualScroll as Partial<VirtualScroll>;
+    return typeof vs.getPageVisualTop === 'function'
+      ? vs.getPageVisualTop.call(this.virtualScroll, pageIdx)
+      : this.virtualScroll.getPageOffset(pageIdx);
+  }
+
+  /** 쪽 윤곽을 보이거나 숨긴다(한컴 「보기 > 쪽 윤곽」). 화면 가운데 글줄을 그대로 둔다. */
+  setPageOutline(visible: boolean): void {
+    if (this.disposed || (this.pageOutline !== false) === visible) return;
+    if (this.pages.length === 0) {
+      this.pageOutline = visible;
+      return;
+    }
+    const zoom = this.viewportManager.getZoom();
+    const { width: vw, height: vh } = this.viewportManager.getViewportSize();
+    const scrollTop = this.viewportManager.getScrollY();
+    const centerY = scrollTop + vh / 2;
+    const page = this.virtualScroll.getPageAtPoint(this.viewportManager.getScrollX() + vw / 2, centerY);
+    const localY = (centerY - this.virtualScroll.getPageOffset(page)) / zoom;
+    this.pageOutline = visible;
+    this.recalcLayout();
+    const nextTop = this.virtualScroll.getPageOffset(page) + localY * zoom - vh / 2;
+    this.viewportManager.setScrollTop(Math.max(0, nextTop));
+    this.updateVisiblePages('strict');
+    this.eventBus.emit('page-outline-changed', visible);
+  }
+
+  isPageOutlineVisible(): boolean {
+    return this.pageOutline !== false;
+  }
+
   /** 페이지 요소(캔버스·오버레이)에 현재 레이아웃 좌표를 적용하는 단일 관문. */
   private positionPageElement(element: HTMLElement, pageIdx: number): void {
     element.style.top = `${this.virtualScroll.getPageOffset(pageIdx)}px`;
+    this.applyDraftClip(element, pageIdx, this.viewportManager.getZoom());
 
     // 그리드/광폭 팬: 고정 left 좌표, 단일 열: CSS 중앙 정렬
     const pageLeft = this.virtualScroll.getPageLeft(pageIdx);
@@ -1022,18 +1090,27 @@ export class CanvasView {
     this.pageSurfaceLru.clear();
     const state = parseHeaderFooterModeChanged(payload);
     if (state === 'none') {
+      const wasEditing = !!this.headerFooterEditState;
       this.headerFooterEditState = null;
       this.setPageMarginGuideEdges('both');
       this.removeHeaderFooterEditOverlays();
+      // 쪽 윤곽을 끈 채 머리말·꼬리말 편집을 마치면 다시 본문만 잇는다.
+      if (wasEditing && this.pageOutline === false && this.pages.length > 0) {
+        this.recalcLayout();
+        this.updateVisiblePages('strict');
+      }
       return;
     }
 
+    const draftBefore = this.pageOutline === false && !this.headerFooterEditState;
     this.headerFooterEditState = state;
+    // 쪽 윤곽을 끈 상태에서 머리말·꼬리말을 고칠 때는 잠시 쪽 전체를 보인다.
+    if (draftBefore && this.pages.length > 0) this.recalcLayout();
     // HF와 본문이 공유하는 경계에서는 본문 기준 꺾쇠 방향이 반대다.
     // 머리말은 본문 위쪽, 꼬리말은 본문 아래쪽 꺾쇠를 잠시 숨긴다.
     this.setPageMarginGuideEdges(state.mode === 'header' ? 'bottom' : 'top');
     if (!this.currentVisiblePages.includes(state.previewPage)) {
-      const pageTop = this.virtualScroll.getPageOffset(state.previewPage);
+      const pageTop = this.pageVisualTop(state.previewPage);
       this.viewportManager.setScrollTop(Math.max(0, pageTop - this.virtualScroll.getPageGap()));
       this.updateVisiblePages('strict');
       return;
@@ -2056,6 +2133,7 @@ export class CanvasView {
   private applyZoomPreviewBox(element: HTMLElement, pageIdx: number, scale: number): void {
     if (element.tagName === 'CANVAS') element.style.imageRendering = 'auto';
     element.style.top = `${this.virtualScroll.getPageOffset(pageIdx)}px`;
+    this.applyDraftClip(element, pageIdx, scale > 0 ? this.viewportManager.getZoom() / scale : this.viewportManager.getZoom());
     const pageLeft = this.virtualScroll.getPageLeft(pageIdx);
     if (pageLeft >= 0) {
       element.style.left = `${pageLeft}px`;
@@ -2510,7 +2588,7 @@ export class CanvasView {
         this.virtualScroll.getPageLeft(pageIndex) - this.virtualScroll.getPageGap(),
       ));
     } else {
-      this.viewportManager.setScrollTop(this.virtualScroll.getPageOffset(pageIndex));
+      this.viewportManager.setScrollTop(this.pageVisualTop(pageIndex));
     }
     return true;
   }

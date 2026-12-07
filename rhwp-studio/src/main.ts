@@ -1,3 +1,4 @@
+import { installPageOutline } from '@/view/page-outline';
 import { installAppUpdateNotice } from '@/view/app-update-notice';
 import { installIosTouchBridge } from '@/engine/ios-touch-bridge';
 import { installIosFocusKeeper } from '@/engine/ios-focus-keeper';
@@ -6,7 +7,7 @@ import { installIosFontOffline } from '@/view/ios-font-offline';
 import { installUserFonts, pickFontFiles } from '@/view/user-fonts';
 import { installMacros } from '@/macro/macro-ui';
 import { installIosClipboardKeys } from '@/engine/ios-clipboard-keys';
-import { createPaneSidePanelView, setAiOpener, installReferencePane, refitEditorBody } from '@/view/reference-pane';
+import { createPaneSidePanelView, setAiOpener, installReferencePane, refitEditorBody, holdBodyFit } from '@/view/reference-pane';
 import { showToast as showMacroToast } from '@/ui/toast';
 import { installIosViewportFit } from '@/view/ios-viewport';
 import { DocumentOpenSession } from './core/document-open-session';
@@ -742,6 +743,8 @@ async function initialize(): Promise<void> {
       eventBus,
       rendererSession,
     );
+    // [iPad fix30] 쪽 윤곽(보기 > 쪽 윤곽) — 기억해 둔 설정을 적용한다.
+    installPageOutline((visible) => canvasView?.setPageOutline(visible));
     await startDevelopmentRenderRuntime();
 
     // [#3313] 외부 연결 그림(HWP3 pic_type=0)의 비동기 주입이 첫 렌더 이후에 끝나면
@@ -1757,6 +1760,7 @@ async function initializeDocument(
     console.log('[initDoc] 4. canvasView loadDocument');
     await updateLoadProgress(82, '페이지 렌더 준비 중...', signal, msg);
     if (!canvasView) throw new Error('문서 화면이 준비되지 않았습니다.');
+    holdBodyFit();
     const savedZoomFitMode = userSettings.getViewSettings().zoomFitMode;
     await canvasView?.loadDocument();
     signal.throwIfAborted();

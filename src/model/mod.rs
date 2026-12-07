@@ -7,6 +7,7 @@ pub mod bin_data;
 pub mod border_paint;
 pub mod color;
 pub mod control;
+pub mod doc_summary;
 pub mod document;
 pub mod event;
 pub mod footnote;

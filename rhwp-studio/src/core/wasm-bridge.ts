@@ -271,6 +271,16 @@ interface DocumentFontEnvironmentApi {
   setFontEnvironment(environment?: string): boolean;
 }
 
+/** 문서 요약 항목 — 한컴 「문서 정보 > 문서 요약」과 같은 여섯 칸. */
+export interface DocumentSummary {
+  title: string;
+  subject: string;
+  author: string;
+  date: string;
+  keywords: string;
+  comments: string;
+}
+
 export class WasmBridge {
   private doc: HwpDocument | null = null;
   private canvasMetrics = new CanvasMetricSession();
@@ -1124,6 +1134,27 @@ export class WasmBridge {
       names.push(...plan.requests.flatMap(request => [request.source, ...request.primary, ...request.substitute]));
     }
     return [...new Set(names)];
+  }
+
+  /** 문서 요약(파일 > 문서 정보). 예전 WASM 이면 null. */
+  getDocumentSummary(): DocumentSummary | null {
+    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+    const fn = (this.doc as unknown as { getDocumentSummary?: () => string }).getDocumentSummary;
+    if (typeof fn !== 'function') return null;
+    const raw = JSON.parse(fn.call(this.doc)) as Partial<DocumentSummary>;
+    return {
+      title: raw.title ?? '', subject: raw.subject ?? '', author: raw.author ?? '',
+      date: raw.date ?? '', keywords: raw.keywords ?? '', comments: raw.comments ?? '',
+    };
+  }
+
+  /** 문서 요약을 바꾼다. 예전 WASM 이면 false. */
+  setDocumentSummary(summary: DocumentSummary): boolean {
+    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+    const fn = (this.doc as unknown as { setDocumentSummary?: (json: string) => void }).setDocumentSummary;
+    if (typeof fn !== 'function') return false;
+    fn.call(this.doc, JSON.stringify(summary));
+    return true;
   }
 
   getPageDef(sectionIdx: number): PageDef {

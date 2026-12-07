@@ -93,6 +93,10 @@ export const EXCLUDED_NON_DOCUMENT: readonly string[] = [
   'setShowParagraphMarks', 'setShowControlCodes', 'setShowTransparentBorders', // 표시 토글
   'setClipEnabled', // 렌더 클립 옵션
   'setFontEnvironment', // 문서 IR·저장 줄·편집 히스토리를 바꾸지 않는 렌더 글꼴 환경
+  // [iPad fix30] 문서 요약(파일 > 문서 정보) — 본문·조판과 무관한 저장용 메타데이터
+  // (HWP HwpSummaryInformation 스트림, HWPX content.hpf metadata)만 고친다. 되돌리기
+  // 대상 편집이 아니며 대화상자 확인으로만 바꾸고 문서를 「고침」 상태로 표시한다.
+  'setDocumentSummary',
   'setActiveField', 'clearActiveField', // 편집 세션 상태 (직렬화 비대상)
   'moveVertical', 'moveVerticalByPath', // 캐럿 세로 탐색 (조회)
   'ensureParagraphStableIds', // 런타임 추적 id 부여

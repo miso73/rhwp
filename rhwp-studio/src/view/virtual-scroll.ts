@@ -111,6 +111,16 @@ export function resolveAutoPageColumns({
 export class VirtualScroll {
   private pageOffsets: number[] = [];
   private pageHeights: number[] = [];
+  /**
+   * [iPad fix30] 쪽 윤곽 끄기(한컴 「보기 > 쪽 윤곽」 해제): 쪽마다 위·아래에서 잘라 낼 높이
+   * (100% 기준 px). 머리말·꼬리말·위아래 여백을 숨기고 본문만 이어 보인다.
+   * 이때 `pageOffsets` 는 "잘라 낸 쪽의 원래 위쪽"(가상 위치)이라 쪽 안 좌표 변환
+   * (`(y - offset) / zoom`)은 그대로 맞고, 화면에 보이는 자리는 `pageVisTops` 다.
+   */
+  private draftCuts: Array<{ top: number; bottom: number }> | null = null;
+  private draftZoom = 1;
+  private pageVisTops: number[] = [];
+  private pageVisBottoms: number[] = [];
   private pageWidths: number[] = [];
   private pageLefts: number[] = [];
   private pageRows: number[] = [];
@@ -153,8 +163,20 @@ export class VirtualScroll {
     this.pageHeights = pages.map((p) => p.height * zoom);
     this.pageWidths = pages.map((p) => p.width * zoom);
     this.maxPageWidth = Math.max(...this.pageWidths, 0);
+    this.draftZoom = zoom;
+    this.pageVisTops = [];
+    this.pageVisBottoms = [];
 
     this.horizontalMode = movement === 'horizontal';
+    if (!this.horizontalMode && this.draftCuts && this.draftCuts.length === pages.length) {
+      // 쪽 윤곽 끄기는 한 줄로 잇는 보기에서만 — 여러 쪽·맞쪽 배치는 쓰지 않는다.
+      this.committedAutoColumns = undefined;
+      this.gridMode = false;
+      this.layoutSingleColumnDraft(zoom);
+      this.applyHorizontalPanSpace(viewportWidth);
+      this.rebuildVisibilityIndex();
+      return;
+    }
     if (this.horizontalMode) {
       this.committedAutoColumns = undefined;
       this.gridMode = false;
@@ -221,6 +243,8 @@ export class VirtualScroll {
     this.pageHeights = [];
     this.pageWidths = [];
     this.pageLefts = [];
+    this.pageVisTops = [];
+    this.pageVisBottoms = [];
     this.pageRows = [];
     this.pageColumns = [];
     this.rowPages = [];
@@ -283,6 +307,66 @@ export class VirtualScroll {
     }
     this.totalHeight = offset;
     this.totalWidth = this.maxPageWidth + 40;
+  }
+
+  /** 쪽 윤곽 끄기: 쪽마다 위아래를 잘라 본문만 좁은 틈으로 잇는다. */
+  private layoutSingleColumnDraft(zoom: number): void {
+    const cuts = this.draftCuts ?? [];
+    const gap = Math.max(4, Math.round(6 * zoom));
+    this.columns = 1;
+    this.pageOffsets = [];
+    this.pageLefts = [];
+    this.pageRows = [];
+    this.pageColumns = [];
+    this.rowPages = [];
+    this.pageVisTops = [];
+    this.pageVisBottoms = [];
+    let top = gap;
+    for (let i = 0; i < this.pageHeights.length; i++) {
+      const cut = cuts[i] ?? { top: 0, bottom: 0 };
+      const h = this.pageHeights[i];
+      const cutTop = Math.max(0, Math.min(h, cut.top * zoom));
+      const cutBottom = Math.max(0, Math.min(h - cutTop, cut.bottom * zoom));
+      const visible = Math.max(1, h - cutTop - cutBottom);
+      this.pageOffsets.push(top - cutTop);
+      this.pageVisTops.push(top);
+      this.pageVisBottoms.push(top + visible);
+      this.pageLefts.push(-1);
+      this.pageRows.push(i);
+      this.pageColumns.push(0);
+      this.rowPages.push([i]);
+      top += visible + gap;
+    }
+    this.totalHeight = top;
+    this.totalWidth = this.maxPageWidth + 40;
+  }
+
+  /**
+   * 쪽 윤곽 끄기에서 쪽마다 잘라 낼 위·아래 높이(100% 기준 px). null 이면 쪽 윤곽을 보인다.
+   * 다음 `setPageDimensions` 부터 적용된다.
+   */
+  setDraftCuts(cuts: Array<{ top: number; bottom: number }> | null): void {
+    this.draftCuts = cuts && cuts.length > 0 ? cuts.map((c) => ({ ...c })) : null;
+  }
+
+  /** 지금 쪽 윤곽 끄기 배치인가 */
+  isDraftView(): boolean {
+    return !this.horizontalMode && !!this.draftCuts && this.draftCuts.length === this.pageHeights.length
+      && this.pageVisTops.length === this.pageHeights.length;
+  }
+
+  /** 쪽이 화면에서 시작하는 문서 Y — 쪽 윤곽 끄기에서는 잘라 낸 뒤의 위쪽. */
+  getPageVisualTop(pageIdx: number): number {
+    if (this.isDraftView()) return this.pageVisTops[pageIdx] ?? 0;
+    return this.getPageOffset(pageIdx);
+  }
+
+  /** 쪽 윤곽 끄기에서 캔버스를 잘라 낼 위·아래 높이(현재 배율 px). 아니면 null. */
+  getPageClip(pageIdx: number, zoom = this.draftZoom): { top: number; bottom: number } | null {
+    if (!this.isDraftView()) return null;
+    const cut = this.draftCuts?.[pageIdx];
+    if (!cut) return null;
+    return { top: cut.top * zoom, bottom: cut.bottom * zoom };
   }
 
   /** 연속 페이지를 고정 열 수로 배치한다. */
@@ -405,10 +489,14 @@ export class VirtualScroll {
       const pages = this.rowPages[row] ?? [];
       let top = Infinity;
       let bottom = -Infinity;
+      const draft = this.isDraftView();
       for (const pageIdx of pages) {
-        const pageTop = this.pageOffsets[pageIdx] ?? 0;
+        const pageTop = draft ? (this.pageVisTops[pageIdx] ?? 0) : (this.pageOffsets[pageIdx] ?? 0);
+        const pageBottom = draft
+          ? (this.pageVisBottoms[pageIdx] ?? pageTop)
+          : pageTop + (this.pageHeights[pageIdx] ?? 0);
         top = Math.min(top, pageTop);
-        bottom = Math.max(bottom, pageTop + (this.pageHeights[pageIdx] ?? 0));
+        bottom = Math.max(bottom, pageBottom);
       }
       this.rowTops[row] = top === Infinity ? 0 : top;
       this.rowBottoms[row] = bottom === -Infinity ? 0 : bottom;

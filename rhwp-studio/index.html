@@ -40,6 +40,8 @@
           <div class="md-item disabled" data-cmd="file:save-as"><span class="md-icon"></span><span class="md-label">다른 이름으로 저장…</span><span class="md-shortcut">Ctrl+Shift+S</span></div>
           <div class="md-item disabled" data-cmd="file:export-pdf" title="화면과 같은 글꼴·모양 그대로 PDF 파일을 만듭니다."><span class="md-icon icon-pdf"></span><span class="md-label">PDF로 저장…</span></div>
           <div class="md-sep"></div>
+          <div class="md-item disabled" data-cmd="file:document-info"><span class="md-icon"></span><span class="md-label">문서 정보…</span></div>
+          <div class="md-sep"></div>
           <div class="md-item disabled" data-cmd="file:page-setup"><span class="md-icon icon-page-setup"></span><span class="md-label" data-i18n="command.file.pageSetup.label">편집 용지</span><span class="md-shortcut">F7</span></div>
           <div class="md-item disabled" data-cmd="file:print"><span class="md-icon icon-print"></span><span class="md-label" data-i18n="command.file.print.label">인쇄</span><span class="md-shortcut">Ctrl+P</span></div>
           <div class="md-sep"></div>
@@ -112,6 +114,7 @@
             </div>
           </div>
           <div class="md-sep"></div>
+          <div class="md-item" role="menuitemcheckbox" aria-checked="true" data-cmd="view:page-outline" title="끄면 위아래 여백과 머리말·꼬리말을 숨기고 본문만 이어 보입니다"><span class="md-icon"></span><span class="md-label">쪽 윤곽</span><span class="md-shortcut">Ctrl+G,L</span></div>
           <div class="md-item" data-cmd="view:ctrl-mark"><span class="md-icon icon-ctrl-mark"></span><span class="md-label" data-i18n="command.view.ctrlMark.label">조판 부호</span><span class="md-shortcut">Ctrl+G,C</span></div>
           <div class="md-item" data-cmd="view:para-mark"><span class="md-icon icon-para-mark"></span><span class="md-label" data-i18n="command.view.paraMark.label">문단 부호</span><span class="md-shortcut">Ctrl+G,T</span></div>
           <div class="md-item" data-cmd="view:border-transparent"><span class="md-icon"></span><span class="md-label" data-i18n="command.view.borderTransparent.label">투명 선</span><span class="md-shortcut">Alt+V,T</span></div>
@@ -693,6 +696,7 @@
       <span id="sb-field" class="stb-item" style="display:none"></span>
       <span id="sb-message" class="stb-message"></span>
       <span class="stb-right">
+        <button id="sb-page-outline" class="stb-icon-btn" title="쪽 윤곽" aria-pressed="true"><svg class="stb-outline-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="1.5" width="11" height="13" fill="none" stroke="currentColor" stroke-dasharray="2 1.4"/><path d="M5 5h6M5 7.5h6M5 10h4" stroke="currentColor"/></svg></button>
         <button id="sb-zoom-fit-width" class="stb-icon-btn" title="폭 맞춤" data-i18n-title="ui.sbZoomFitWidth.tooltip"><span class="tb-sprite icon-zoom-fit-width"></span></button>
         <button id="sb-zoom-fit" class="stb-icon-btn" title="쪽 맞춤" data-i18n-title="ui.sbZoomFit.tooltip"><span class="tb-sprite icon-zoom-fit"></span></button>
         <button id="sb-zoom-out" class="stb-icon-btn" title="축소" data-i18n-title="ui.sbZoomOut.tooltip"><span class="tb-sprite icon-zoom-out"></span></button>

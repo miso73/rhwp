@@ -1745,6 +1745,22 @@ impl HwpDocument {
         self.get_page_info_native(page_num).map_err(|e| e.into())
     }
 
+    /// 문서 요약(제목·주제·지은이·날짜·키워드·설명)을 JSON 으로 반환한다.
+    #[wasm_bindgen(js_name = getDocumentSummary)]
+    pub fn get_document_summary(&self) -> String {
+        serde_json::to_string(&crate::model::doc_summary::read(&self.core.document))
+            .unwrap_or_else(|_| "{}".to_string())
+    }
+
+    /// 문서 요약을 바꾼다. HWP 요약 스트림과 HWPX 매니페스트 metadata 를 함께 고친다.
+    #[wasm_bindgen(js_name = setDocumentSummary)]
+    pub fn set_document_summary(&mut self, json: &str) -> Result<(), JsValue> {
+        let summary: crate::model::doc_summary::DocSummary =
+            serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        crate::model::doc_summary::write(&mut self.core.document, &summary);
+        Ok(())
+    }
+
     /// 구역의 용지 설정(PageDef)을 HWPUNIT 원본값으로 반환한다.
     #[wasm_bindgen(js_name = getPageDef)]
     pub fn get_page_def(&self, section_idx: u32) -> Result<String, JsValue> {

@@ -6,6 +6,7 @@ import {
   type HtmlExportFormat,
 } from '@/command/export-html';
 import { PageSetupDialog } from '@/ui/page-setup-dialog';
+import { DocumentInfoDialog } from '@/ui/document-info-dialog';
 import { AboutDialog } from '@/ui/about-dialog';
 import { showSaveAs } from '@/ui/save-as-dialog';
 import { showConfirm } from '@/ui/confirm-dialog';
@@ -1313,6 +1314,16 @@ export const fileCommands: CommandDef[] = [
     canExecute: (ctx) => ctx.hasDocument,
     async execute(services) {
       await saveAsFormat(services, 'hwpx');
+    },
+  },
+  {
+    // 문서 정보 — 한컴 「파일 > 문서 정보 > 문서 요약」처럼 제목·주제·지은이·날짜·키워드·설명.
+    id: 'file:document-info',
+    opensDialog: true,
+    label: '문서 정보',
+    canExecute: (ctx) => ctx.hasDocument,
+    execute(services) {
+      new DocumentInfoDialog(services).show();
     },
   },
   {

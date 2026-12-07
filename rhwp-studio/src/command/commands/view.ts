@@ -1,3 +1,4 @@
+import { isPageOutlineVisible, setPageOutlineVisible, tryFitWidthOverride } from '@/view/page-outline';
 import type { CommandDef, CommandServices } from '../types';
 import { setThemeMode, setThemeSkin, syncThemeMenu, type EffectiveTheme } from '../../core/theme';
 import { userSettings, type ThemeMode, type ThemeSkin } from '../../core/user-settings';
@@ -315,6 +316,8 @@ export const viewCommands: CommandDef[] = [
     label: t('command.view.zoomFitWidth.label'),
     shortcutLabel: 'Ctrl+G,W',
     execute(services) {
+      // 쪽 윤곽을 껐거나(본문만 보기) 참고 창·좁은 창이면 본문 폭에 맞춘다.
+      if (tryFitWidthOverride()) return;
       applyZoomFit(services, 'fitWidth');
     },
   },
@@ -332,6 +335,16 @@ export const viewCommands: CommandDef[] = [
   themeSkinCommand('oldschool', t('command.view.themeSkinCommand.oldschool')),
   themeSkinCommand('default', t('command.view.themeSkinCommand.default')),
   themeSkinCommand('flat', t('command.view.themeSkinCommand.flat')),
+  {
+    // 쪽 윤곽(한컴 「보기 > 쪽 윤곽」) — 끄면 위아래 여백·머리말·꼬리말을 숨기고 본문만 잇는다.
+    id: 'view:page-outline',
+    label: '쪽 윤곽',
+    shortcutLabel: 'Ctrl+G,L',
+    canExecute: () => true,
+    execute() {
+      setPageOutlineVisible(!isPageOutlineVisible());
+    },
+  },
   paperTintCommand('white', '용지 색: 흰색'),
   paperTintCommand('ivory', '용지 색: 미색'),
   paperTintCommand('gray', '용지 색: 옅은 회색'),

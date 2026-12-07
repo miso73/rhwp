@@ -558,6 +558,8 @@ const chordMapG: Record<string, string> = {
   ㅈ: 'view:zoom-fit-width',  // 한글 IME
   q: 'view:zoom-100',         // 100%
   ㅂ: 'view:zoom-100',        // 한글 IME
+  l: 'view:page-outline',     // 쪽 윤곽(한컴 Ctrl+G,L)
+  ㅣ: 'view:page-outline',    // 한글 IME
 };
 
 /**
