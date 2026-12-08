@@ -1,11 +1,12 @@
+import { selectedObjectCellPath } from './insert';
+import { PicturePropsDialog } from '@/ui/picture-props-dialog';
+import { EquationPropertiesDialog } from '@/ui/equation-props-dialog';
 import type { CommandDef } from '../types';
 import { CharShapeDialog } from '@/ui/char-shape-dialog';
 import { ParaShapeDialog } from '@/ui/para-shape-dialog';
 import { NumberingDialog } from '@/ui/numbering-dialog';
 import { StyleDialog } from '@/ui/style-dialog';
 import { StyleEditDialog } from '@/ui/style-edit-dialog';
-import { PicturePropsDialog } from '@/ui/picture-props-dialog';
-import { EquationPropertiesDialog } from '@/ui/equation-props-dialog';
 import { TableCellPropsDialog } from '@/ui/table-cell-props-dialog';
 
 import { t } from '../../i18n/index.ts';
@@ -478,7 +479,8 @@ export const formatCommands: CommandDef[] = [
       const ih = services.getInputHandler();
       if (!ih) return;
 
-      // 그림/도형 선택 시
+      // 그림/도형 선택 시 — [iPad fix31] 문맥 메뉴 「개체 속성」(insert:picture-props)과 같이
+      // 셀 안·머리말/꼬리말 그림의 위치 정보까지 넘긴다.
       if (ih.isInPictureObjectSelection()) {
         const ref = ih.getSelectedPictureRef();
         if (!ref) return;
@@ -487,8 +489,9 @@ export const formatCommands: CommandDef[] = [
           dialog.open(ref.sec, ref.ppi, ref.ci, ref.cellIdx, ref.cellParaIdx, ref.noteRef);
           return;
         }
+        const cellPath = selectedObjectCellPath(ref);
         const dialog = new PicturePropsDialog(services.wasm, services.eventBus, services);
-        dialog.open(ref.sec, ref.ppi, ref.ci, ref.type);
+        dialog.open(ref.sec, ref.ppi, ref.ci, ref.type, ref.headerFooter, cellPath, cellPath ? ref.ci : undefined);
         return;
       }
 

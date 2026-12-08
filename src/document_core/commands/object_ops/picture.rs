@@ -533,22 +533,41 @@ impl DocumentCore {
             caption_removed,
             should_migrate_to_inline,
             should_migrate_to_floating,
+            left_text_band,
         ) = {
             let pic =
                 self.resolve_picture_control_mut(section_idx, parent_para_idx, control_idx)?;
             // [Task #1151 v2] tac false→true migration 검출용 snapshot.
             let was_tac = pic.common.treat_as_char;
+            let wrap_before = pic.common.text_wrap;
             let had_caption = pic.caption.is_some();
             let caption_created = Self::apply_picture_props_inner(pic, props_json);
             let now_tac = pic.common.treat_as_char;
             // tac 토글이 enum 에만 반영되고 packed attr 이 낡으면 직렬화가 옛 앵커를
             // 되살린다 — 여기서 즉시 동기화 (migrate 경로는 rel_to 갱신 후 재동기화).
             crate::serializer::control::sync_anchor_bits(&mut pic.common);
+            // [iPad fix31] 어울림·자리 차지 → 글 앞으로·글 뒤로: 그림이 더는 본문 줄을 깎거나
+            // 밀지 않는다. 밴드가 사라져 재투영 경로가 없으므로 host 줄을 평범하게 다시 짠다.
+            use crate::model::shape::TextWrap;
+            let band_wrap = |w: TextWrap| {
+                matches!(
+                    w,
+                    TextWrap::Square | TextWrap::Tight | TextWrap::Through | TextWrap::TopAndBottom
+                )
+            };
+            let left_text_band = !was_tac
+                && !now_tac
+                && band_wrap(wrap_before)
+                && matches!(
+                    pic.common.text_wrap,
+                    TextWrap::BehindText | TextWrap::InFrontOfText
+                );
             (
                 caption_created,
                 had_caption && pic.caption.is_none(),
                 !was_tac && now_tac,
                 was_tac && !now_tac,
+                left_text_band,
             )
         };
 
@@ -557,7 +576,7 @@ impl DocumentCore {
         // 불변이다. 텍스트 없는 문단의 첫 줄은 그림 높이를 따르고, 혼합 줄은
         // 실제 소속 프레임에서 재조판한다. text/char_offsets/paragraph 수는 보존한다.
         let mut reflowed_body_end = None;
-        if should_migrate_to_inline || should_migrate_to_floating {
+        if should_migrate_to_inline || should_migrate_to_floating || left_text_band {
             let styles = self.resolve_render_styles();
             let width = self.picture_host_width(section_idx, Some(parent_para_idx))?;
             let section = self.document.sections.get_mut(section_idx).ok_or_else(|| {
@@ -602,6 +621,12 @@ impl DocumentCore {
                     &styles,
                     self.dpi,
                 );
+            } else if left_text_band {
+                if has_text {
+                    super::picture_inline_migration::reflow_text_host(
+                        para, frame, &styles, self.dpi,
+                    );
+                }
             } else if para.text.is_empty() && para.char_offsets.is_empty() {
                 Self::migrate_empty_picture_para_inline_to_floating(para);
             } else if has_text {

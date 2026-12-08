@@ -4,9 +4,15 @@ import { formatShortcutLabel } from '@/engine/navigation-keymap';
 
 /** 컨텍스트 메뉴 항목 정의 */
 export interface ContextMenuItem {
-  type: 'command' | 'separator';
+  type: 'command' | 'separator' | 'submenu';
   commandId?: string;
   label?: string;
+  /** [iPad fix31] 체크 표시(지금 고른 배치 등) */
+  checked?: boolean;
+  /** [iPad fix31] 하위 메뉴(type: 'submenu') */
+  children?: ContextMenuItem[];
+  /** [iPad fix31] 명령이 켜져 있어도 이 자리에서는 흐리게(예: 묶음 아닌 개체의 개체 풀기) */
+  disabled?: boolean;
 }
 
 /**
@@ -26,18 +32,49 @@ export class ContextMenu {
     private registry: CommandRegistry,
   ) {}
 
-  /** clientX/Y에 메뉴를 표시한다 */
-  show(x: number, y: number, items: ContextMenuItem[]): void {
-    this.hide();
-
-    const menu = document.createElement('div');
-    menu.className = 'context-menu';
-
+  /** 메뉴 항목들을 container 에 채운다(하위 메뉴는 재귀). */
+  private fill(menu: HTMLElement, items: ContextMenuItem[]): void {
     for (const item of items) {
       if (item.type === 'separator') {
+        // 맨 앞·연속 구분선은 넣지 않는다(항목이 빠져도 모양이 깨지지 않게).
+        const last = menu.lastElementChild;
+        if (!last || last.classList.contains('md-sep')) continue;
         const sep = document.createElement('div');
         sep.className = 'md-sep';
         menu.appendChild(sep);
+        continue;
+      }
+
+      if (item.type === 'submenu') {
+        const row = document.createElement('div');
+        row.className = 'md-item cm-sub';
+        const check = document.createElement('span');
+        check.className = 'cm-check';
+        row.appendChild(check);
+        row.appendChild(document.createTextNode(item.label ?? ''));
+        const arrow = document.createElement('span');
+        arrow.className = 'cm-arrow';
+        arrow.textContent = '›';
+        row.appendChild(arrow);
+        const panel = document.createElement('div');
+        panel.className = 'context-menu cm-sub-panel';
+        this.fill(panel, item.children ?? []);
+        row.appendChild(panel);
+        if (!panel.querySelector('.md-item:not(.disabled)')) row.classList.add('disabled');
+        const open = () => {
+          if (row.classList.contains('disabled')) return;
+          menu.querySelectorAll(':scope > .cm-sub.open').forEach((o) => { if (o !== row) o.classList.remove('open'); });
+          row.classList.add('open');
+          this.placeSubmenu(row, panel);
+        };
+        row.addEventListener('mouseenter', open);
+        row.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if ((e.target as HTMLElement).closest('.cm-sub-panel') !== null) return;
+          if (row.classList.contains('open')) row.classList.remove('open');
+          else open();
+        });
+        menu.appendChild(row);
         continue;
       }
 
@@ -50,9 +87,18 @@ export class ContextMenu {
       row.dataset.cmd = cmdId;
 
       // canExecute 체크
-      if (!this.dispatcher.isEnabled(cmdId)) {
+      if (item.disabled || !this.dispatcher.isEnabled(cmdId)) {
         row.classList.add('disabled');
       }
+
+      const check = document.createElement('span');
+      check.className = 'cm-check';
+      if (item.checked) {
+        check.textContent = '✓';
+        row.classList.add('checked');
+        row.setAttribute('aria-checked', 'true');
+      }
+      row.appendChild(check);
 
       // 레이블
       const labelSpan = document.createTextNode(item.label ?? def.label);
@@ -70,12 +116,38 @@ export class ContextMenu {
       row.addEventListener('click', (e) => {
         e.stopPropagation();
         if (row.classList.contains('disabled')) return;
-        this.dispatcher.dispatch(cmdId);
         this.hide();
+        this.dispatcher.dispatch(cmdId);
       });
 
       menu.appendChild(row);
     }
+    // 끝 구분선 제거
+    while (menu.lastElementChild?.classList.contains('md-sep')) menu.lastElementChild.remove();
+  }
+
+  /** 하위 메뉴를 오른쪽에(넘치면 왼쪽에) 붙인다. */
+  private placeSubmenu(row: HTMLElement, panel: HTMLElement): void {
+    panel.style.left = '';
+    panel.style.top = '';
+    const r = row.getBoundingClientRect();
+    const pw = panel.offsetWidth;
+    const ph = panel.offsetHeight;
+    let left = r.right - 2;
+    if (left + pw > window.innerWidth) left = Math.max(0, r.left - pw + 2);
+    let top = r.top - 4;
+    if (top + ph > window.innerHeight) top = Math.max(0, window.innerHeight - ph - 2);
+    panel.style.left = `${left}px`;
+    panel.style.top = `${top}px`;
+  }
+
+  /** clientX/Y에 메뉴를 표시한다 */
+  show(x: number, y: number, items: ContextMenuItem[]): void {
+    this.hide();
+
+    const menu = document.createElement('div');
+    menu.className = 'context-menu';
+    this.fill(menu, items);
 
     document.body.appendChild(menu);
     this.el = menu;

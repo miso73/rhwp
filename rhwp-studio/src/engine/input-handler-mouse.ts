@@ -1532,6 +1532,33 @@ export function onContextMenu(this: any, e: MouseEvent): void {
   const pageX = (contentX - pageLeft) / zoom;
   const pageY = (contentY - pageOffset) / zoom;
 
+  // [iPad fix31] 고르지 않은 그림 위에서 오른쪽 단추를 누르면 그 그림을 고르고 개체 메뉴를 띄운다
+  // (한컴과 같다). 글상자 안쪽은 글 편집 메뉴가 맞으므로 그림·수식·OLE·묶음만 잡는다.
+  try {
+    const picHit = this.findPictureAtClick(pageIdx, pageX, pageY);
+    if (picHit && (picHit.type === 'image' || picHit.type === 'equation' || picHit.type === 'ole' || picHit.type === 'group')) {
+      this.cursor.clearSelection();
+      this.exitPictureObjectSelectionIfNeeded();
+      this.cursor.enterPictureObjectSelectionDirect(
+        picHit.sec, picHit.ppi, picHit.ci, picHit.type,
+        picHit.cellIdx, picHit.cellParaIdx, (picHit as any).headerFooter,
+        (picHit as any).outerTableControlIdx,
+        (picHit as any).cellPath,
+        (picHit as any).noteRef,
+        (picHit as any).missing,
+        (picHit as any).pageIndex,
+      );
+      this.active = true;
+      this.caret.hide();
+      this.selectionRenderer.clear();
+      this.renderPictureObjectSelection();
+      this.eventBus.emit('picture-object-selection-changed', true);
+      this.eventBus.emit('command-state-changed');
+      this.contextMenu.show(e.clientX, e.clientY, this.getPictureObjectContextMenuItems());
+      return;
+    }
+  } catch { /* 그림 판정 실패 → 아래 일반 메뉴 */ }
+
   let inTable = false;
   try {
     const hit = this.wasm.hitTest(pageIdx, pageX, pageY);

@@ -857,7 +857,9 @@ export function updatePictureResizeDrag(this: any, e: MouseEvent): void {
   }
 
   // 단일 선택 (그룹/shape/image 등): 드래그 중 실시간 크기/위치 반영
-  if (!state.multiRefs && state.ref.type !== 'line') {
+  // [iPad fix31] 자르기 모드는 점선 테두리만 보이고 그림을 늘이지 않는다(놓을 때 잘라 낸다).
+  if (!state.multiRefs && state.ref.type !== 'line'
+      && !(state.ref.type === 'image' && this.isPictureCropActive?.(state.ref))) {
     const rotatedFrame = usesRotatedPictureFrame(state, rotAngle);
     const resizedFrame = frameFromActualPictureBbox(newBbox, rotAngle, rotatedFrame);
     const originalFrame = originalFrameTopLeftFromState(state, rotatedFrame);
@@ -890,6 +892,11 @@ export function finishPictureResizeDrag(this: any, e: MouseEvent): void {
   if (!state.pointerMoved && e.clientX === state.startClientX && e.clientY === state.startClientY) {
     this.cleanupPictureResizeDrag();
     this.renderPictureObjectSelection();
+    return;
+  }
+  // [iPad fix31] 자르기 모드: 조절점을 끈 만큼 그 쪽을 잘라 낸다(크기 바꾸기 대신).
+  if (!state.multiRefs && state.ref?.type === 'image' && this.isPictureCropActive?.(state.ref)) {
+    finishPictureCropDrag.call(this, state, e);
     return;
   }
   if (isObjectSizeProtected.call(this, state.ref) ||
@@ -1294,6 +1301,75 @@ export function finishPictureRotateDrag(this: any, _e: MouseEvent): void {
   if (this.dragRafId) {
     cancelAnimationFrame(this.dragRafId);
     this.dragRafId = 0;
+  }
+  this.renderPictureObjectSelection();
+}
+
+/**
+ * [iPad fix31] 자르기 — 한컴 「개체 > 자르기」. 끈 방향의 가장자리를 그 거리만큼 잘라 낸다.
+ *
+ * 자르는 양(cropLeft/Top/Right/Bottom)은 **원본 그림 단위** HWPUNIT 이고(속성 창 「그림 자르기」와
+ * 같은 값), 보이는 크기는 그 비율대로 줄어든다. 왼쪽·위쪽을 자르면 남은 부분이 제자리에 머물도록
+ * 개체를 그만큼 옮긴다(왼쪽·위 기준 배치일 때). 바깥으로 끌면 잘라 낸 부분을 되살린다.
+ */
+function finishPictureCropDrag(this: any, state: any, e: MouseEvent): void {
+  const zoom = this.viewportManager.getZoom();
+  // 드래그 저널을 먼저 닫아 원래 값으로 되돌린 뒤(그 사이 바뀐 값이 있으면) 읽는다.
+  this.cleanupPictureResizeDrag();
+  let props: any = null;
+  try { props = getObjectProperties.call(this, state.ref); } catch { props = null; }
+  const done = () => { this.renderPictureObjectSelection(); };
+  if (!props) { done(); return; }
+  const ow = Number(props.originalWidth) || 0;
+  const oh = Number(props.originalHeight) || 0;
+  const cl = Number(props.cropLeft) || 0;
+  const ct = Number(props.cropTop) || 0;
+  const cr = Number(props.cropRight) || 0;
+  const cb = Number(props.cropBottom) || 0;
+  const w = Number(props.width) || 0;
+  const h = Number(props.height) || 0;
+  const visW = ow - cl - cr;
+  const visH = oh - ct - cb;
+  if (ow <= 0 || oh <= 0 || visW <= 0 || visH <= 0 || w <= 0 || h <= 0) { done(); return; }
+  const sx = w / visW; // 보이는 크기 / 원본 단위
+  const sy = h / visH;
+  const dxHu = ((e.clientX - state.startClientX) / zoom) * PX_TO_HWP;
+  const dyHu = ((e.clientY - state.startClientY) / zoom) * PX_TO_HWP;
+  const MIN_ORIG = Math.max(1, Math.round(MIN_SIZE_HWP / Math.max(sx, sy)));
+  const clamp = (v: number, max: number) => Math.round(Math.max(0, Math.min(max, v)));
+  let ncl = cl, nct = ct, ncr = cr, ncb = cb;
+  const dir: string = state.dir;
+  if (dir.includes('e')) ncr = clamp(cr - dxHu / sx, ow - cl - MIN_ORIG);
+  if (dir.includes('w')) ncl = clamp(cl + dxHu / sx, ow - cr - MIN_ORIG);
+  if (dir.includes('s')) ncb = clamp(cb - dyHu / sy, oh - ct - MIN_ORIG);
+  if (dir.includes('n')) nct = clamp(ct + dyHu / sy, oh - cb - MIN_ORIG);
+  if (ncl === cl && nct === ct && ncr === cr && ncb === cb) { done(); return; }
+  const nw = Math.max(Math.round((ow - ncl - ncr) * sx), MIN_SIZE_HWP);
+  const nh = Math.max(Math.round((oh - nct - ncb) * sy), MIN_SIZE_HWP);
+  const patch: Record<string, unknown> = {
+    cropLeft: ncl, cropTop: nct, cropRight: ncr, cropBottom: ncb, width: nw, height: nh,
+  };
+  if (!props.treatAsChar) {
+    if (ncl !== cl && (props.horzAlign === 'Left' || props.horzAlign === 'Inside')) {
+      patch.horzOffset = Math.round(Number(props.horzOffset || 0) + (ncl - cl) * sx);
+    }
+    if (nct !== ct && (props.vertAlign === 'Top' || props.vertAlign === 'Inside')) {
+      patch.vertOffset = Math.round(Number(props.vertOffset || 0) + (nct - ct) * sy);
+    }
+  }
+  const ref = state.ref;
+  const pos = this.getPositionOutsideSelectedPicture?.() ?? this.getCursorPosition();
+  try {
+    this.executeOperation({
+      kind: 'snapshot',
+      operationType: 'pictureCrop',
+      operation: () => {
+        setObjectProperties.call(this, ref, patch);
+        return pos;
+      },
+    });
+  } catch (err) {
+    console.warn('[InputHandler] 그림 자르기 실패:', err);
   }
   this.renderPictureObjectSelection();
 }

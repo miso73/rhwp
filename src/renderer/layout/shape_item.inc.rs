@@ -264,8 +264,45 @@ impl LayoutEngine {
                             // gap 은 이미 소비된 공간이라, 그림을 gap 안(base 위)으로
                             // 올리면 커진 표 하단에 겹친다(셀 Enter 재현: 그림이
                             // 표 하단 위에 그려짐).
-                            let vpos_accounts_for_height =
-                                !self.profile.get().session_edited() && para_index > 0 && {
+                            // [iPad fix31] 편집 세션에서도 저장 줄과 앞 흐름 끝 사이 gap 이 **이 그림
+                            // 하나의 띠**(오프셋 + 높이 + 아래 여백)와 같으면 그 gap 은 문단 자신의
+                            // 자리 차지 띠다 — 앞 문단이 자라도 vpos 재계산이 gap 을 함께 옮기므로
+                            // 낡은 공간이 아니다(개체 속성에서 자리 차지로 바꾼 직후 그림이 밀린 첫
+                            // 줄 위치로 내려가 글과 겹치던 문제).
+                            let own_band_gap = para_index > 0
+                                && paragraphs[para_index]
+                                    .line_segs
+                                    .first()
+                                    .map(|s| s.vertical_pos)
+                                    .zip(crate::renderer::stored_previous_flow_end_hu(
+                                        paragraphs, para_index,
+                                    ))
+                                    .is_some_and(|(line, prev_end)| {
+                                        let band =
+                                            crate::renderer::float_placement::signed_hwpunit(
+                                                pic.common.vertical_offset,
+                                            )
+                                            .saturating_add(pic.common.height as i32)
+                                            .saturating_add(pic.common.margin.bottom as i32);
+                                        // 앞 흐름 끝은 마지막 줄의 줄 간격을 빼고 잰다 — 편집 재계산은
+                                        // 그 간격까지 더한 자리에서 띠를 시작한다.
+                                        let trailing_spacing = paragraphs[..para_index]
+                                            .iter()
+                                            .rev()
+                                            .find_map(|p| p.line_segs.last())
+                                            .map_or(0, |seg| seg.line_spacing.max(0));
+                                        let rest = line - prev_end - band;
+                                        band > 0
+                                            && (hwpunit_to_px(rest.abs(), self.dpi) <= 0.5
+                                                || hwpunit_to_px(
+                                                    (rest - trailing_spacing).abs(),
+                                                    self.dpi,
+                                                ) <= 0.5)
+                                    });
+                            let vpos_accounts_for_height = (!self.profile.get().session_edited()
+                                || own_band_gap)
+                                && para_index > 0
+                                && {
                                     const PUSHDOWN_GAP_TOL_PX: f64 = 8.0;
                                     let obj_h = hwpunit_to_px(pic.common.height as i32, self.dpi);
                                     let v_cur = paragraphs[para_index]
@@ -306,11 +343,12 @@ impl LayoutEngine {
                                         paragraphs, para_index,
                                     ))
                                     .is_some_and(|(line, prev_end)| {
-                                        let band = crate::renderer::float_placement::signed_hwpunit(
-                                            pic.common.vertical_offset,
-                                        )
-                                        .saturating_add(pic.common.height as i32)
-                                        .saturating_add(pic.common.margin.bottom as i32);
+                                        let band =
+                                            crate::renderer::float_placement::signed_hwpunit(
+                                                pic.common.vertical_offset,
+                                            )
+                                            .saturating_add(pic.common.height as i32)
+                                            .saturating_add(pic.common.margin.bottom as i32);
                                         hwpunit_to_px((line - prev_end - band).abs(), self.dpi)
                                             <= 0.5
                                     });
@@ -422,7 +460,22 @@ impl LayoutEngine {
                                 crate::model::shape::TextWrap::InFrontOfText
                             ) || textless_synthesized_host_keeps_line_for_behind_text_picture(
                                 para, pic,
-                            ) {
+                            ) || (matches!(
+                                pic.common.text_wrap,
+                                crate::model::shape::TextWrap::BehindText
+                            ) && para_has_visible_text(para)
+                                // 한 줄짜리 host(#6598 지문 감정서: 양식 테두리 그림을 얹은 제목
+                                // 줄)는 저장 사다리가 다음 개체의 기준을 따로 적는다 — 여러 줄
+                                // 글을 통째로 되감을 때만 막는다.
+                                && para.line_segs.len() > 1
+                                && saved_y_offset - result_y
+                                    > para.line_segs.last().map_or(f64::INFINITY, |seg| {
+                                        hwpunit_to_px(seg.line_height.max(1), self.dpi)
+                                    }))
+                            {
+                                // [iPad fix31] 글이 있는 host 의 글 뒤로 그림은 이미 그 글줄들을
+                                // 지난 흐름 커서를 되감지 않는다 — 되감으면 다음 문단이 host 글줄
+                                // 위에 겹쳐 그려진다(개체 속성에서 글 뒤로를 고른 직후 재현).
                                 result_y = saved_y_offset;
                             }
                             // A co-anchored fixed title needs the otherwise
@@ -495,16 +548,17 @@ impl LayoutEngine {
                                             result_y
                                         },
                                     );
-                                    result_y = crate::renderer::hwp3_caption_host::stored_flow_end_px(
-                                        para,
-                                        pic,
-                                        self.profile.get(),
-                                        paragraphs.get(para_index + 1),
-                                        pic_y,
-                                        self.dpi,
-                                    )
-                                    .filter(|end| *end <= col_area.y + col_area.height)
-                                    .unwrap_or(result_y + host_line_advance);
+                                    result_y =
+                                        crate::renderer::hwp3_caption_host::stored_flow_end_px(
+                                            para,
+                                            pic,
+                                            self.profile.get(),
+                                            paragraphs.get(para_index + 1),
+                                            pic_y,
+                                            self.dpi,
+                                        )
+                                        .filter(|end| *end <= col_area.y + col_area.height)
+                                        .unwrap_or(result_y + host_line_advance);
                                 }
                             }
                             // [Task #683] 빈 paragraph (텍스트 없음) + Para-relative TopAndBottom

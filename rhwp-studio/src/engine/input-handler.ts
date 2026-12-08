@@ -1969,7 +1969,7 @@ export class InputHandler {
     }
   }
 
-  /** 그림 객체 선택 컨텍스트 메뉴 항목 */
+  /** 그림 객체 선택 컨텍스트 메뉴 항목 — [iPad fix31] 한컴 「개체」 메뉴 순서·항목. */
   private getPictureObjectContextMenuItems(): ContextMenuItem[] {
     const ref = this.cursor.getSelectedPictureRef();
 
@@ -1982,10 +1982,23 @@ export class InputHandler {
       ];
     }
 
+    // 지금 배치(체크 표시)
+    let tac = false;
+    let wrap = '';
+    if (ref && ref.type !== 'equation') {
+      try {
+        const props = _picture.getObjectProperties.call(this, ref as any);
+        tac = !!props?.treatAsChar;
+        wrap = String(props?.textWrap ?? '');
+      } catch { /* 표시만 생략 */ }
+    }
+
     const items: ContextMenuItem[] = [
-      { type: 'command', commandId: 'edit:cut' },
-      { type: 'command', commandId: 'edit:copy' },
-      { type: 'command', commandId: 'edit:paste' },
+      { type: 'command', commandId: 'format:object-properties', label: '개체 속성(P)...' },
+      { type: 'separator' },
+      { type: 'command', commandId: 'edit:cut', label: '오려 두기(T)' },
+      { type: 'command', commandId: 'edit:copy', label: '복사하기(C)' },
+      { type: 'command', commandId: 'insert:picture-delete', label: '지우기(D)' },
       { type: 'separator' },
     ];
     // native 수식과 레거시 hwpeq5 OLE 모두 편집기로 연다. 후자는 클릭 시 native
@@ -2007,31 +2020,57 @@ export class InputHandler {
         { type: 'separator' },
       );
     }
-    items.push(
-      { type: 'command', commandId: 'insert:arrange-front', label: '맨 앞으로' },
-      { type: 'command', commandId: 'insert:arrange-forward', label: '앞으로' },
-      { type: 'command', commandId: 'insert:arrange-backward', label: '뒤로' },
-      { type: 'command', commandId: 'insert:arrange-back', label: '맨 뒤로' },
-      { type: 'separator' },
-    );
-    // 그룹 개체: 개체 풀기
-    if (ref?.type === 'group') {
-      items.push(
-        { type: 'command', commandId: 'insert:ungroup-shapes', label: '개체 풀기(U)' },
-        { type: 'separator' },
-      );
+    const floating = !tac;
+    items.push({
+      type: 'submenu',
+      label: '순서(N)',
+      children: [
+        { type: 'command', commandId: 'insert:arrange-front', label: '맨 앞으로' },
+        { type: 'command', commandId: 'insert:arrange-back', label: '맨 뒤로' },
+        { type: 'command', commandId: 'insert:arrange-forward', label: '앞으로' },
+        { type: 'command', commandId: 'insert:arrange-backward', label: '뒤로' },
+        ...(ref?.type !== 'equation'
+          ? [
+              { type: 'separator' } as ContextMenuItem,
+              { type: 'command', commandId: 'object:wrap-front', label: '글 앞으로', checked: floating && wrap === 'InFrontOfText' } as ContextMenuItem,
+              { type: 'command', commandId: 'object:wrap-behind', label: '글 뒤로', checked: floating && wrap === 'BehindText' } as ContextMenuItem,
+            ]
+          : []),
+      ],
+    });
+    if (ref?.type !== 'equation') {
+      items.push({
+        type: 'submenu',
+        label: '본문과의 배치(J)',
+        children: [
+          { type: 'command', commandId: 'object:wrap-tac', label: '글자처럼 취급', checked: tac },
+          { type: 'separator' },
+          { type: 'command', commandId: 'object:wrap-square', label: '어울림', checked: floating && wrap === 'Square' },
+          { type: 'command', commandId: 'object:wrap-topbottom', label: '자리 차지', checked: floating && wrap === 'TopAndBottom' },
+          { type: 'command', commandId: 'object:wrap-front', label: '글 앞으로', checked: floating && wrap === 'InFrontOfText' },
+          { type: 'command', commandId: 'object:wrap-behind', label: '글 뒤로', checked: floating && wrap === 'BehindText' },
+        ],
+      });
     }
+    items.push({ type: 'separator' });
+    // 개체 풀기 — 묶음 개체에서만 켜진다(한컴처럼 늘 보이되 흐리게).
+    items.push({ type: 'command', commandId: 'insert:ungroup-shapes', label: '개체 풀기(U)', disabled: ref?.type !== 'group' });
     // 그림/도형 객체: 캡션 넣기
     if (ref?.type === 'image' || ref?.type === 'shape') {
+      items.push({ type: 'command', commandId: 'insert:caption-toggle', label: '캡션 넣기(A)' });
+    }
+    if (ref?.type !== 'equation') {
       items.push(
-        { type: 'command', commandId: 'insert:caption-toggle', label: '캡션 넣기(A)' },
+        { type: 'command', commandId: 'object:style-copy', label: '개체 모양 복사(L)...' },
+        { type: 'command', commandId: 'object:style-paste', label: '개체 모양 붙이기(M)' },
       );
     }
-    items.push(
-      { type: 'command', commandId: 'insert:picture-props', label: '개체 속성(P)...' },
-      { type: 'separator' },
-      { type: 'command', commandId: 'insert:picture-delete', label: '지우기(D)' },
-    );
+    if (ref?.type === 'image') {
+      items.push(
+        { type: 'separator' },
+        { type: 'command', commandId: 'object:crop', label: '자르기(H)', checked: this.isPictureCropActive(ref) },
+      );
+    }
     return items;
   }
 
@@ -5071,6 +5110,43 @@ export class InputHandler {
 
   /** 다중 선택 상태인가? */
   isMultiPictureSelection(): boolean { return this.cursor.isMultiPictureSelection(); }
+
+  /** [iPad fix31] 자르기 모드 — 이 그림을 고른 동안 조절점 끌기가 자르기가 된다. */
+  private pictureCropKey: string | null = null;
+  private pictureCropListening = false;
+
+  private pictureRefKey(ref: { sec: number; ppi: number; ci: number; type: string; cellPath?: unknown; headerFooter?: unknown } | null): string | null {
+    if (!ref) return null;
+    return JSON.stringify([ref.sec, ref.ppi, ref.ci, ref.type, ref.cellPath ?? null, ref.headerFooter ?? null]);
+  }
+
+  setPictureCropMode(on: boolean): void {
+    this.pictureCropKey = on ? this.pictureRefKey(this.cursor.getSelectedPictureRef()) : null;
+    this.container.classList.toggle('rhwp-crop-mode', !!this.pictureCropKey);
+    if (!this.pictureCropListening) {
+      this.pictureCropListening = true;
+      // 선택이 풀리거나 다른 개체로 바뀌면 자르기를 마친다.
+      this.eventBus.on('picture-object-selection-changed', () => {
+        if (!this.pictureCropKey) return;
+        const key = this.pictureRefKey(this.cursor.getSelectedPictureRef());
+        if (key !== this.pictureCropKey) {
+          this.pictureCropKey = null;
+          this.container.classList.remove('rhwp-crop-mode');
+        }
+      });
+    }
+  }
+
+  isPictureCropActive(ref?: { sec: number; ppi: number; ci: number; type: string } | null): boolean {
+    if (!this.pictureCropKey) return false;
+    const cur = this.pictureRefKey(ref ?? this.cursor.getSelectedPictureRef());
+    if (cur !== this.pictureCropKey || !this.cursor.isInPictureObjectSelection()) {
+      this.pictureCropKey = null;
+      this.container.classList.remove('rhwp-crop-mode');
+      return false;
+    }
+    return true;
+  }
 
   /** 지정 개체를 선택 상태로 진입 */
   selectPictureObject(sec: number, ppi: number, ci: number, type: 'image' | 'shape' | 'equation' | 'group' | 'line' | 'ole'): void {

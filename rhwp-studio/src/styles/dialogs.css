@@ -650,6 +650,39 @@ pre.dialog-pdf-import-json { margin: 0; max-height: 160px; overflow: auto; }
   padding: 4px 0;
   font-size: var(--font-size-base);
 }
+/* [iPad fix31] 체크 표시 칸과 하위 메뉴 */
+.context-menu .cm-check {
+  position: absolute;
+  left: 9px;
+  width: 16px;
+  text-align: center;
+  color: var(--color-text);
+  font-weight: 600;
+}
+.context-menu .md-item {
+  position: relative;
+}
+.context-menu .cm-sub .cm-arrow {
+  margin-left: auto;
+  padding-left: 18px;
+  font-size: 16px;
+  line-height: 1;
+}
+.context-menu .cm-sub-panel {
+  display: none;
+  position: fixed;
+}
+.context-menu .cm-sub.open > .cm-sub-panel {
+  display: block;
+}
+.context-menu .cm-sub.open {
+  background: var(--color-accent-bg);
+}
+html.rhwp-ios .context-menu .md-item {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+}
 
 /* ================================================================
    탭 다이얼로그

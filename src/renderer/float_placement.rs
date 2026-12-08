@@ -9256,10 +9256,18 @@ fn resolve_float_exclusion(
     // ```
     let paper_relative_horz = matches!(common.horz_rel_to, HorzRelTo::Paper | HorzRelTo::Page);
     let paper_relative_vert = matches!(common.vert_rel_to, VertRelTo::Paper | VertRelTo::Page);
+    // [iPad fix31] 문단 기준 자리 차지(TopAndBottom) **그림**도 밴드로 잰다. 가로는 단 전체를
+    // 막아 띠에 걸리는 줄을 띠 아래로 보낸다(한/글: 오프셋 0 개체는 host 줄 상자를 띠 아래에,
+    // 양수 오프셋 개체는 걸리는 줄만 띠 아래로 — `is_textless_coanchored_float_host` 의 규칙).
+    // 종전에는 이 형상이 None 이라 편집으로 어울림 → 자리 차지를 바꾸면 옛 깎인 줄이나 전폭 줄이
+    // 그림과 겹친 채 남았다.
+    let topbottom_picture = !offset_is_outer_origin
+        && common.text_wrap == TextWrap::TopAndBottom
+        && common.vert_rel_to == VertRelTo::Para;
     if common.treat_as_char
         // [#6202] 캡션이 붙은 개체도 잰다 — 156483689 실측에서 밴드 높이는 캡션을 뺀
         // 그림 높이(9366 HU) 그대로이고, 저장 사다리의 깎임 끝(40540 HU)과 일치한다.
-        || (common.text_wrap != TextWrap::Square && !offset_is_outer_origin)
+        || (common.text_wrap != TextWrap::Square && !offset_is_outer_origin && !topbottom_picture)
         || !matches!(
             common.horz_rel_to,
             HorzRelTo::Column | HorzRelTo::Para | HorzRelTo::Paper | HorzRelTo::Page
@@ -9272,10 +9280,14 @@ fn resolve_float_exclusion(
     {
         return None;
     }
-    let policy = match common.text_flow {
-        TextFlow::BothSides => FrameExclusionPolicy::BothSides,
-        TextFlow::LargestOnly => FrameExclusionPolicy::LargestSide,
-        TextFlow::LeftOnly | TextFlow::RightOnly => return None,
+    let policy = if topbottom_picture {
+        FrameExclusionPolicy::BothSides
+    } else {
+        match common.text_flow {
+            TextFlow::BothSides => FrameExclusionPolicy::BothSides,
+            TextFlow::LargestOnly => FrameExclusionPolicy::LargestSide,
+            TextFlow::LeftOnly | TextFlow::RightOnly => return None,
+        }
     };
 
     if column_horizontal.is_empty() || paragraph_horizontal.is_empty() || width <= 0 || height <= 0
@@ -9332,10 +9344,15 @@ fn resolve_float_exclusion(
     } else {
         (visible_left, visible_top)
     };
-    let horizontal = visible_left.saturating_sub(i32::from(common.margin.left))
-        ..visible_left
-            .saturating_add(width)
-            .saturating_add(i32::from(common.margin.right));
+    let horizontal = if topbottom_picture {
+        // 자리 차지는 개체 옆에 글을 두지 않는다 — 단 전체(와 그 바깥)를 막는다.
+        (i32::MIN / 4)..(i32::MAX / 4)
+    } else {
+        visible_left.saturating_sub(i32::from(common.margin.left))
+            ..visible_left
+                .saturating_add(width)
+                .saturating_add(i32::from(common.margin.right))
+    };
     let vertical = visible_top.saturating_sub(i32::from(common.margin.top))
         ..visible_top
             .saturating_add(height)
@@ -11369,7 +11386,32 @@ mod tests {
         );
 
         picture.common.treat_as_char = false;
+        picture.common.text_wrap = TextWrap::InFrontOfText;
+        assert!(
+            resolve_picture_exclusion(&picture, 0..1_000, 0..1_000, 0, PaperOrigin::default())
+                .is_none()
+        );
+        picture.common.text_wrap = TextWrap::BehindText;
+        assert!(
+            resolve_picture_exclusion(&picture, 0..1_000, 0..1_000, 0, PaperOrigin::default())
+                .is_none()
+        );
+    }
+
+    /// [iPad fix31] 문단 기준 자리 차지 그림은 단 전체를 막는 띠다 — 띠에 걸리는 줄은
+    /// 그림 아래로 내려간다. 용지 기준 자리 차지는 종전대로 밴드가 없다.
+    #[test]
+    fn para_topbottom_picture_excludes_the_whole_row() {
+        let mut picture = supported_picture(TextFlow::BothSides);
         picture.common.text_wrap = TextWrap::TopAndBottom;
+        picture.common.vert_rel_to = VertRelTo::Para;
+        let exclusion =
+            resolve_picture_exclusion(&picture, 0..1_000, 0..1_000, 50, PaperOrigin::default())
+                .expect("문단 기준 자리 차지 그림은 띠를 만든다");
+        assert!(exclusion.horizontal.start <= 0 && exclusion.horizontal.end >= 1_000);
+        assert_eq!(exclusion.vertical.start, 50);
+
+        picture.common.vert_rel_to = VertRelTo::Paper;
         assert!(
             resolve_picture_exclusion(&picture, 0..1_000, 0..1_000, 0, PaperOrigin::default())
                 .is_none()

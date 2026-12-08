@@ -80,6 +80,20 @@ const LINE_TAB_IDS: PictureTabId[] = ['basic', 'margin', 'line', 'shadow'];
  */
 export const MAX_OBJECT_DESCRIPTION_LEN = 4000;
 
+/** [iPad fix31] 본문과의 배치 그림(한컴 단추 모양을 본뜬 단순 도식). */
+const WRAP_ICON_SVG: Record<string, string> = (() => {
+  const L = (y: number, x1 = 3, x2 = 29) => `<path d="M${x1} ${y}H${x2}"/>`;
+  const box = (fill: string, op = 1) => `<rect x="11" y="7" width="10" height="9" rx="1" fill="${fill}" fill-opacity="${op}" stroke="#2f5fb3"/>`;
+  const wrap = (inner: string) => `<svg class="pp-wrap-svg" viewBox="0 0 32 24" width="32" height="24" aria-hidden="true"><g stroke="#555" stroke-width="1.2" fill="none">${inner}</g></svg>`;
+  return {
+    Square: wrap(`${L(3)}${L(9, 3, 9)}${L(9, 23, 29)}${L(13, 3, 9)}${L(13, 23, 29)}${L(20)}${box('#7fa7e6')}`),
+    TopAndBottom: wrap(`${L(3)}${L(20)}${box('#7fa7e6')}`),
+    InFrontOfText: wrap(`${L(3)}${L(9)}${L(13)}${L(20)}${box('#7fa7e6')}`),
+    BehindText: wrap(`${box('#bcd0f2', 0.9)}${L(3)}${L(9)}${L(13)}${L(20)}`),
+    Tight: wrap(`${L(3)}${L(9, 3, 10)}${L(9, 22, 29)}${L(13, 3, 10)}${L(13, 22, 29)}${L(20)}<path d="M11 16L16 7L21 16Z" fill="#7fa7e6" stroke="#2f5fb3"/>`),
+  };
+})();
+
 export class PicturePropsDialog {
   private overlay!: HTMLDivElement;
   private dialog!: HTMLDivElement;
@@ -530,18 +544,29 @@ export class PicturePropsDialog {
     const wrapRow = this.row();
     wrapRow.classList.add('pp-pos-detail');
     wrapRow.appendChild(this.label(i18nText('dialog.pictureProps.label.label.xb6a301')));
-    const wrapIcons = ['⬒', '⬓', '⬔', '⬕', '⬖'];
+    // [iPad fix31] 한컴처럼 그림 단추 + 이름: 어울림 · 자리 차지 · 글 앞으로 · 글 뒤로.
+    // (빈 공간 채움은 그 값으로 저장된 개체에서만 보인다.) wrapBtns[i] ↔ wrapValues[i].
     const wrapTitles = [i18nText('dialog.pictureProps.buildBasicPanel.label'), i18nText('dialog.pictureProps.buildBasicPanel.label.x82560f'), i18nText('dialog.pictureProps.buildBasicPanel.label.x5d5721'), i18nText('dialog.pictureProps.buildBasicPanel.label.x03fc93'), i18nText('dialog.pictureProps.buildBasicPanel.label.x8f15c1')];
     this.wrapBtns = [];
+    const wrapGroup = document.createElement('div');
+    wrapGroup.className = 'pp-wrap-group';
     wrapTitles.forEach((title, i) => {
       const btn = document.createElement('button');
-      btn.className = 'pp-wrap-btn';
-      btn.textContent = wrapIcons[i];
+      btn.type = 'button';
+      btn.className = 'pp-wrap-btn pp-wrap-pic';
+      btn.dataset.wrap = this.wrapValues[i];
+      btn.innerHTML = `${WRAP_ICON_SVG[this.wrapValues[i]] ?? ''}<span class="pp-wrap-name"></span>`;
+      (btn.querySelector('.pp-wrap-name') as HTMLElement).textContent = title;
       btn.title = title;
+      btn.setAttribute('aria-label', title);
       btn.addEventListener('click', () => this.selectWrap(i));
-      wrapRow.appendChild(btn);
       this.wrapBtns.push(btn);
     });
+    for (const value of ['Square', 'TopAndBottom', 'InFrontOfText', 'BehindText', 'Tight']) {
+      const idx = this.wrapValues.indexOf(value);
+      if (idx >= 0) wrapGroup.appendChild(this.wrapBtns[idx]);
+    }
+    wrapRow.appendChild(wrapGroup);
     // 본문 위치(P)
     wrapRow.appendChild(this.label(i18nText('dialog.pictureProps.label.label.xdcba02')));
     this.bodyPosSelect = this.selectEl([
@@ -2169,6 +2194,9 @@ export class PicturePropsDialog {
     this.heightInput.value = displayedMm(this.props.height);
     this.sizeFixedCheck.checked = this.props.sizeProtect ?? false;
     this.treatAsCharCheck.checked = this.props.treatAsChar;
+    // 빈 공간 채움(Tight)은 그 값일 때만 보인다(한컴 대화상자에 없는 단추).
+    const tightIdx = this.wrapValues.indexOf('Tight');
+    if (tightIdx >= 0) this.wrapBtns[tightIdx].hidden = this.props.textWrap !== 'Tight';
     this.selectWrap(this.wrapValues.indexOf(this.props.textWrap));
     this.horzRelSelect.value = this.props.textWrap === 'TopAndBottom'
       ? 'TakePlace'

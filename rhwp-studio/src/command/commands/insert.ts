@@ -840,3 +840,27 @@ function toggleFlip(services: import('../types').CommandServices, key: 'horzFlip
   // 위 rotate 와 동일 — 토글이지만 setter 에 넘기는 값은 절대값(`!cur`)이라 역연산이 자명하다.
   applyAbsolutePropChange(services, ih, ref, 'flipObject', { [key]: cur }, { [key]: !cur });
 }
+
+/**
+ * 선택 개체가 표 셀 안에 있으면 그 셀 경로 — 「개체 속성」 대화상자가 셀 안 개체의 setter 를
+ * 고르는 데 쓴다. 리본(format:object-properties)과 문맥 메뉴(insert:picture-props)가 같은
+ * 값을 넘기도록 한곳에서 만든다([iPad fix31] 리본이 셀·머리말 위치를 빠뜨리던 차이를 없앰).
+ */
+export function selectedObjectCellPath(ref: {
+  type: string; cellPath?: CellPathLike; cellIdx?: number; cellParaIdx?: number;
+}): CellPathLike | undefined {
+  return ref.cellPath ?? (
+    (
+      ref.cellIdx !== undefined &&
+      ref.cellParaIdx !== undefined &&
+      (ref as any).outerTableControlIdx !== undefined &&
+      (ref.type === 'shape' || ref.type === 'line' || ref.type === 'image' || ref.type === 'ole')
+    )
+      ? [{
+          controlIdx: (ref as any).outerTableControlIdx as number,
+          cellIdx: ref.cellIdx,
+          cellParaIdx: ref.cellParaIdx,
+        }]
+      : undefined
+  );
+}

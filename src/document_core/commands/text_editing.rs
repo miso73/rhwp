@@ -1024,6 +1024,16 @@ impl DocumentCore {
             )));
         };
         let new_range = new_band.paragraph_range.clone();
+        // [iPad fix31] 밴드 줄은 host 위쪽(0)을 원점으로 한 로컬 좌표다. 자리 차지처럼 개체가
+        // host 첫 줄을 아래로 민 경우 그 첫 줄의 로컬 위치가 곧 점유 높이다 — 아래 vpos 재계산은
+        // 편집 문단의 첫 줄을 앞 문단 끝에 붙이므로, 재계산 뒤 이 높이만큼 다시 내린다.
+        let host_lead = new_band
+            .line_segs
+            .first()
+            .and_then(|rows| rows.first())
+            .map(|row| row.vertical_pos)
+            .unwrap_or(0)
+            .max(0);
         if new_range.start != host_index || !new_range.contains(&para_idx) {
             return Err(HwpError::RenderError(format!(
                 "그림 배치 영역({}..)이 편집 문단 {}을 포함하지 않습니다",
@@ -1036,6 +1046,14 @@ impl DocumentCore {
             .zip(new_band.line_segs.into_iter().zip(new_band.space_metrics))
         {
             paragraph.publish_float_band_rows(line_segs, space_metrics);
+            // [iPad fix31] 자리 차지 띠가 host 첫 줄을 민 줄은 한/글 저장본과 같은 기하다(첫 줄 =
+            // 앞 흐름 끝 + 띠). 합성 표지가 남으면 HWPX 저장이 줄을 버려, 다시 열 때 글이 그림과
+            // 겹친다 — 저장 줄로 확정한다.
+            if host_lead > 0 {
+                for seg in &mut paragraph.line_segs {
+                    seg.tag &= !crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY;
+                }
+            }
         }
 
         // When an edited paragraph clears the exclusion earlier than before,
@@ -1082,6 +1100,23 @@ impl DocumentCore {
             self.dpi,
             self.document.layout_profile().hwp3_layout(),
         );
+        if host_lead > 0 {
+            // 밴드 문단과, 그 뒤 첫 단/쪽 리셋(저장 first 가 직전 끝보다 작아지는 곳) 전까지의
+            // 흐름을 함께 내린다. 리셋 뒤 좌표는 단·쪽 상대라 그대로 둔다.
+            let mut prev_end: Option<i32> = None;
+            for (index, paragraph) in staged_paragraphs.iter_mut().enumerate().skip(host_index) {
+                let Some(first) = paragraph.line_segs.first().map(|seg| seg.vertical_pos) else {
+                    continue;
+                };
+                if index >= affected_end && prev_end.is_some_and(|end| first < end) {
+                    break;
+                }
+                prev_end = crate::renderer::composer::paragraph_flow_end(paragraph);
+                for seg in &mut paragraph.line_segs {
+                    seg.vertical_pos = seg.vertical_pos.saturating_add(host_lead);
+                }
+            }
+        }
 
         // This staging core owns the section source and every changed LineSeg
         // together. The caller can expose it only after convergence succeeds.
