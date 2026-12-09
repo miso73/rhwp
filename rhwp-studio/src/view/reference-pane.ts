@@ -11,6 +11,7 @@ import { isPageOutlineVisible, onPageOutlineChange, setFitWidthOverride } from '
 import type { SidePanelView } from './side-panel-host';
 import { WasmBridge } from '@/core/wasm-bridge';
 import { rememberAppCopy } from '@/engine/ios-clipboard-keys';
+import { filePickerAccept, normalizePickedDocument } from '@/command/ios-file-pick';
 
 export interface RefDoc {
   bytes: Uint8Array;
@@ -649,12 +650,14 @@ export async function openReference(doc: RefDoc): Promise<void> {
 export function pickReferenceFile(): void {
   const input = document.createElement('input');
   input.type = 'file';
-  input.accept = '.hwp,.hwpx,.hwt,.hwtx';
+  input.accept = filePickerAccept('.hwp,.hwpx,.hwt,.hwtx');
   input.style.display = 'none';
   input.addEventListener('change', async () => {
-    const file = input.files?.[0];
+    const picked = input.files?.[0];
     input.remove();
-    if (!file) return;
+    if (!picked) return;
+    // [iPad fix32] 구글 드라이브 등에서 확장자 없이 넘어온 파일은 내용으로 판별해 이름을 맞춘다.
+    const file = await normalizePickedDocument(picked);
     if (current?.edited && !confirm(`참고 창의 '${current.fileName}'에 저장하지 않은 수정이 있습니다.\n저장하지 않고 다른 문서로 바꿀까요?`)) return;
     await openReference({ bytes: new Uint8Array(await file.arrayBuffer()), fileName: file.name, edited: false });
   });

@@ -4,6 +4,7 @@ import { compareDocuments } from '@/compare/diff-engine';
 import type { CompareSessionStore } from '@/compare/session';
 import type { CompareOptions, DiffItem, DiffKind } from '@/compare/types';
 import { CompareResultWindow } from './compare-result-window';
+import { filePickerAccept, normalizePickedDocument } from '@/command/ios-file-pick';
 
 import { t as i18nText } from '../i18n/index.ts';
 const DEFAULT_KINDS: DiffKind[] = ['text', 'table', 'shape', 'image', 'chart'];
@@ -195,15 +196,17 @@ export class CompareDialog {
   private async pickFile(side: 'left' | 'right'): Promise<void> {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.hwp,.hwpx';
+    input.accept = filePickerAccept('.hwp,.hwpx');
     input.style.display = 'none';
     document.body.appendChild(input);
     input.click();
-    const selected = await new Promise<File | null>((resolve) => {
+    const rawFile = await new Promise<File | null>((resolve) => {
       input.onchange = () => resolve(input.files?.[0] ?? null);
     });
     input.remove();
-    if (!selected) return;
+    if (!rawFile) return;
+    // [iPad fix32] 구글 드라이브 등에서 확장자 없이 넘어온 파일은 내용으로 판별해 이름을 맞춘다.
+    const selected = await normalizePickedDocument(rawFile);
     const name = selected.name.toLowerCase();
     if (!name.endsWith('.hwp') && !name.endsWith('.hwpx')) {
       this.resultMetaEl.textContent = i18nText('dialog.compare.resultMetaEl.text.xf8be59');

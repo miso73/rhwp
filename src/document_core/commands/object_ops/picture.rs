@@ -555,13 +555,20 @@ impl DocumentCore {
                     TextWrap::Square | TextWrap::Tight | TextWrap::Through | TextWrap::TopAndBottom
                 )
             };
+            // [iPad fix32] 어울림 → 자리 차지도 옆 구멍을 버린다(용지·쪽 기준 그림은 띠
+            // 재투영이 없어 옛 구멍 난 줄이 그대로 아래로 밀렸다). 띠를 잴 수 있으면 아래
+            // 재투영이 이 전폭 줄을 덮어쓴다.
+            let cuts_sideways =
+                |w: TextWrap| matches!(w, TextWrap::Square | TextWrap::Tight | TextWrap::Through);
             let left_text_band = !was_tac
                 && !now_tac
-                && band_wrap(wrap_before)
-                && matches!(
-                    pic.common.text_wrap,
-                    TextWrap::BehindText | TextWrap::InFrontOfText
-                );
+                && ((band_wrap(wrap_before)
+                    && matches!(
+                        pic.common.text_wrap,
+                        TextWrap::BehindText | TextWrap::InFrontOfText
+                    ))
+                    || (cuts_sideways(wrap_before)
+                        && matches!(pic.common.text_wrap, TextWrap::TopAndBottom)));
             (
                 caption_created,
                 had_caption && pic.caption.is_none(),

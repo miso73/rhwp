@@ -6,6 +6,7 @@ import {
   type FileSystemFileHandleLike,
   type FileSystemWindowLike,
 } from './file-system-access.ts';
+import { filePickerAccept } from './ios-file-pick.ts';
 
 export interface OpenFilePickerDependencies {
   pdfImportEnabled?: boolean;
@@ -46,7 +47,7 @@ export async function openDocumentViaPicker(deps: OpenFilePickerDependencies): P
     if (nativeOpenPickerAvailable) return;
     const fileInput = deps.findFileInput();
     if (fileInput) {
-      fileInput.accept = documentFileInputAccept(deps.pdfImportEnabled);
+      fileInput.accept = filePickerAccept(documentFileInputAccept(deps.pdfImportEnabled));
       fileInput.dataset.skipUnsavedGuard = 'true';
       fileInput.click();
     }

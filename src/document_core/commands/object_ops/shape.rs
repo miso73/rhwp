@@ -385,6 +385,9 @@ impl DocumentCore {
 
         // [#8399] 어울림 배제 밴드 지문 — 그림 속성 편집(#6204)과 같은 재투영 판정.
         let band_geometry_before = super::picture::picture_band_geometry(shape.common());
+        // [iPad fix32] 배치 전환 판정용 — 대입 전 값.
+        let was_tac = shape.common().treat_as_char;
+        let wrap_before = shape.common().text_wrap;
         // [#6740] 변환 파생 상태 무효화 판정용 — 어떤 대입보다 먼저 잰다.
         let transform_before =
             super::common::shape_transform_fingerprint(shape.common(), shape.shape_attr());
@@ -627,6 +630,18 @@ impl DocumentCore {
             crate::parser::assign_auto_numbers(&mut self.document);
         }
 
+        // [iPad fix32] 어울림 → 자리 차지·글 앞으로·글 뒤로: 도형이 더는 본문 줄을 옆으로
+        // 깎지 않는다. 그림(fix31)과 같이 host 줄을 평범하게 다시 짠다. 그러지 않으면 옛
+        // 어울림 구멍이 저장 줄에 남아, 글 앞/뒤로에서도 글이 도형 자리를 비우고 자리 차지는
+        // 구멍 난 줄을 그대로 아래로 민다. 띠를 잴 수 있는 배치면 아래 밴드 재투영이 덮어쓴다.
+        self.reflow_shape_host_after_wrap_change(
+            section_idx,
+            parent_para_idx,
+            control_idx,
+            was_tac,
+            wrap_before,
+        );
+
         // 리플로우 + 렌더 트리 캐시 무효화
         let section = &mut self.document.sections[section_idx];
         section.raw_stream = None;
@@ -650,6 +665,64 @@ impl DocumentCore {
         });
         Ok("{\"ok\":true}".to_string())
     }
+
+    /// [iPad fix32] 본문 도형의 배치가 옆으로 깎는 배치(어울림·빈 공간 채움)에서 깎지 않는
+    /// 배치(자리 차지·글 앞으로·글 뒤로)로 바뀌면 host 문단 줄을 전폭으로 다시 짠다.
+    /// 그림의 같은 전환은 `set_picture_properties_native` 가 맡는다.
+    fn reflow_shape_host_after_wrap_change(
+        &mut self,
+        section_idx: usize,
+        parent_para_idx: usize,
+        control_idx: usize,
+        was_tac: bool,
+        wrap_before: crate::model::shape::TextWrap,
+    ) {
+        use crate::model::shape::TextWrap;
+        let Ok(shape) = self.resolve_shape_control_mut(section_idx, parent_para_idx, control_idx)
+        else {
+            return;
+        };
+        let now_tac = shape.common().treat_as_char;
+        let wrap_after = shape.common().text_wrap;
+        let cuts_sideways =
+            |w: TextWrap| matches!(w, TextWrap::Square | TextWrap::Tight | TextWrap::Through);
+        let left_side_band = !was_tac
+            && !now_tac
+            && cuts_sideways(wrap_before)
+            && matches!(
+                wrap_after,
+                TextWrap::TopAndBottom | TextWrap::InFrontOfText | TextWrap::BehindText
+            );
+        if !left_side_band {
+            return;
+        }
+        let Some(body_len) = self
+            .document
+            .sections
+            .get(section_idx)
+            .map(|section| section.paragraphs.len())
+        else {
+            return;
+        };
+        if parent_para_idx >= body_len {
+            return;
+        }
+        let Ok(width) = self.picture_host_width(section_idx, Some(parent_para_idx)) else {
+            return;
+        };
+        let styles = self.resolve_render_styles();
+        let dpi = self.dpi;
+        let para = &mut self.document.sections[section_idx].paragraphs[parent_para_idx];
+        if para.text.is_empty() {
+            return;
+        }
+        let style = styles.para_styles.get(para.para_shape_id as usize);
+        let frame = crate::renderer::composer::ParagraphBox::body_for_style(width, style, dpi);
+        let stored_end = crate::renderer::composer::paragraph_flow_end(para);
+        super::picture_inline_migration::reflow_text_host(para, frame, &styles, dpi);
+        self.finish_body_inline_object_reflow(section_idx, parent_para_idx, stored_end);
+    }
+
     /// [Task #1138] Shape 속성 → JSON. get_shape_properties_native +
     /// get_cell_shape_properties_by_path_native 공유.
     pub(crate) fn format_shape_props_inner(

@@ -65,6 +65,7 @@ import {
   unsupportedDocumentMessage,
   type FileSystemFileHandleLike,
 } from '@/command/file-system-access';
+import { filePickerAccept, normalizePickedDocument } from '@/command/ios-file-pick';
 import { forgetConvertedHmlSaveHandle, forgetConvertedPdfSaveHandle } from '@/command/save-target';
 import { ContextMenu } from '@/ui/context-menu';
 import { CommandPalette } from '@/ui/command-palette';
@@ -1095,14 +1096,16 @@ function setupGlobalShortcuts(): void {
 
 function setupFileInput(): void {
   const fileInput = document.getElementById('file-input') as HTMLInputElement;
-  fileInput.accept = documentFileInputAccept(wasm.hasPdfImportCapability());
+  fileInput.accept = filePickerAccept(documentFileInputAccept(wasm.hasPdfImportCapability()));
 
   fileInput.addEventListener('change', async (e) => {
     const input = e.target as HTMLInputElement;
     const skipUnsavedGuard = input.dataset.skipUnsavedGuard === 'true';
     delete input.dataset.skipUnsavedGuard;
-    const file = input.files?.[0];
-    if (!file) return;
+    const picked = input.files?.[0];
+    if (!picked) return;
+    // [iPad fix32] 구글 드라이브 등에서 확장자 없이 넘어온 파일은 내용으로 판별해 이름을 맞춘다.
+    const file = await normalizePickedDocument(picked);
     if (!isSupportedDocumentFileName(file.name, wasm.hasPdfImportCapability())) {
       alert(unsupportedDocumentMessage(file.name, wasm.hasPdfImportCapability()));
       fileInput.value = '';
