@@ -7,8 +7,8 @@ pub mod bin_data;
 pub mod border_paint;
 pub mod color;
 pub mod control;
-pub mod doc_summary;
 pub mod document;
+pub(crate) mod document_compatibility;
 pub mod event;
 pub mod footnote;
 pub(crate) mod form_script;
@@ -76,7 +76,7 @@ impl Rect {
 }
 
 /// 4방향 여백
-#[derive(Debug, Clone, Copy, Default, serde::Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Padding {
     pub left: HwpUnit16,
     pub right: HwpUnit16,

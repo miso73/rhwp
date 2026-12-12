@@ -31,12 +31,17 @@ export const MUTATING_METHODS: readonly string[] = [
   'splitParagraphInCell', 'mergeParagraphInCell', 'splitParagraphInCellByPath',
   'mergeParagraphInCellByPath',
   // 표 구조/속성
-  'createTable', 'createTableEx', 'createTableInCellByPath', 'deleteTableControl', 'insertTableRow', 'splitTable', 'mergeTableWithNext',
-  'insertTableColumn', 'deleteTableRow', 'deleteTableColumn', 'mergeTableCells',
-  'splitTableCell', 'splitTableCellInto', 'splitTableCellsInRange', 'resizeTableCells',
+  'createTable', 'createTableEx', 'createTableInCellByPath', 'deleteTableControl', 'deleteCellTableControlByPath',
+  'insertTableRow', 'insertTableRowByPath', 'splitTable', 'mergeTableWithNext',
+  'insertTableColumn', 'insertTableColumnByPath', 'deleteTableRow', 'deleteTableRowByPath',
+  'deleteTableColumn', 'deleteTableColumnByPath', 'mergeTableCells', 'mergeTableCellsByPath',
+  'splitTableCell', 'splitTableCellByPath', 'splitTableCellInto', 'splitTableCellIntoByPath',
+  'splitTableCellsInRange', 'splitTableCellsInRangeByPath', 'resizeTableCells',
   'resizeTableCellsByPath', // [#7189] 중첩 표 셀 크기 조절 — 평면 resizeTableCells 의 경로 변형
-  'moveTableOffset', 'setTableProperties', 'setCellProperties', 'setCellZoneProperties',
-  'applyCellBorderFillIds', 'removeBorderFillTails',
+  'moveTableOffset', 'setTableProperties', 'setTablePropertiesByPath',
+  'setCellProperties', 'setCellPropertiesByPath',
+  'setCellZoneProperties', 'setCellZonePropertiesByPath',
+  'applyCellBorderFillIds', 'applyCellBorderFillIdsByPath', 'removeBorderFillTails',
   'pasteTableCellsTransposed', 'transposeTableCellsInPlace', 'pasteTableCellsTransposedAsTable',
   'evaluateTableFormula',
   // 그림/도형/수식 개체
@@ -47,7 +52,7 @@ export const MUTATING_METHODS: readonly string[] = [
   'deleteCellShapeControlByPath',
   'createShapeControl', 'setShapeProperties', 'deleteShapeControl', 'changeShapeZOrder',
   'applyShapeZOrderPairs', // [#5769 후속] z 절대 대입 — SetZOrderCommand 의 undo/redo 경로
-  'groupShapes', 'ungroupShape', 'moveLineEndpoint', 'updateConnectorsInSection',
+  'groupShapes', 'ungroupShape', 'moveLineEndpoint', 'moveConnectorMidpoint', 'updateConnectorsInSection',
   'insertEquation', 'promoteOleEquation', 'setEquationProperties', 'setNoteEquationProperties', 'deleteEquationControl',
   // 차트 데이터 (#4694) — bin_data_content 슬롯 바이트 변이 (IR 무변경이지만 직렬화 결과가 바뀐다)
   'setChartData', 'setChartDataByIndex',
@@ -75,6 +80,7 @@ export const MUTATING_METHODS: readonly string[] = [
   'applyCharFormatInHeaderFooter', 'applyParaFormatInHf', 'insertFieldInHf', 'applyHfTemplate',
   // 필드/양식/찾아바꾸기/책갈피
   'insertHyperlink', 'updateHyperlink', 'replaceHyperlinkText', 'removeHyperlink',
+  'insertMemo', 'insertMemoReply', 'updateMemo', 'removeMemo',
   'setFieldValue', 'setFieldValueByName', 'removeFieldAt', 'insertClickHereField',
   'updateClickHereProps', 'setFormValue', 'setFormValueInCell', 'applyFormActionUpdates',
   'replaceText', 'replaceOne', 'replaceAll',
@@ -97,7 +103,7 @@ export const EXCLUDED_NON_DOCUMENT: readonly string[] = [
   // (HWP HwpSummaryInformation 스트림, HWPX content.hpf metadata)만 고친다. 되돌리기
   // 대상 편집이 아니며 대화상자 확인으로만 바꾸고 문서를 「고침」 상태로 표시한다.
   'setDocumentSummary',
-  'setActiveField', 'clearActiveField', // 편집 세션 상태 (직렬화 비대상)
+  'setActiveField', 'setActiveFieldAt', 'clearActiveField', // 편집 세션 상태 (직렬화 비대상)
   'moveVertical', 'moveVerticalByPath', // 캐럿 세로 탐색 (조회)
   'ensureParagraphStableIds', // 런타임 추적 id 부여
   // [#5769] 삭제 조각(fragment) API — capture·discard 는 IR 비변경(캡처·저장소 정리).

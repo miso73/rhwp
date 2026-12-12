@@ -35,6 +35,7 @@ export class MenuBar {
     syncMenuShortcutLabels(container, registry);
     this.setupTitleClicks();
     this.setupTitleHover();
+    this.setupSubmenuHover();
     this.setupItemClicks();
     this.setupOutsideClose();
     this.setupKeyboardClose();
@@ -50,7 +51,7 @@ export class MenuBar {
         if (this.openMenu === item) {
           this.closeAll();
         } else {
-          this.openMenu?.classList.remove('open');
+          this.closeAll();
           item.classList.add('open');
           this.openMenu = item;
           this.updateMenuStates(item);
@@ -67,11 +68,35 @@ export class MenuBar {
       if (!title) continue;
       title.addEventListener('mouseenter', () => {
         if (this.openMenu && this.openMenu !== item) {
-          this.openMenu.classList.remove('open');
+          this.closeAll();
           item.classList.add('open');
           this.openMenu = item;
           this.updateMenuStates(item);
           this.onMenuOpen?.(item.dataset.menu ?? '', item);
+        }
+      });
+    }
+  }
+
+  private setupSubmenuHover(): void {
+    for (const submenu of this.container.querySelectorAll<HTMLDetailsElement>('details.md-sub')) {
+      let openedByHover = false;
+      submenu.addEventListener('pointerenter', event => {
+        if (event.pointerType !== 'mouse' || submenu.open || submenu.classList.contains('disabled')) return;
+        openedByHover = true;
+        submenu.open = true;
+      });
+      submenu.addEventListener('pointerleave', event => {
+        if (event.pointerType !== 'mouse' || !openedByHover) return;
+        openedByHover = false;
+        if (!submenu.querySelector(':focus-visible')) submenu.open = false;
+      });
+      submenu.querySelector('summary')?.addEventListener('click', event => {
+        // 마우스로 이미 펼친 항목을 클릭해도 닫히지 않는다. 터치와 키보드는 기본 동작을 쓴다.
+        if (submenu.classList.contains('disabled') || (event.detail > 0 && openedByHover && submenu.open)) {
+          event.preventDefault();
+        } else {
+          openedByHover = false;
         }
       });
     }
@@ -84,7 +109,8 @@ export class MenuBar {
     this.container.addEventListener('click', (e) => {
       const el = e.target as HTMLElement;
       const sub = el.closest('.md-sub') as HTMLElement | null;
-      if (!sub) return;
+      // <details> 하위 메뉴(원작 0.9.2 의 메모 표시 등)는 브라우저가 눌러서 여닫는다.
+      if (!sub || sub.tagName === 'DETAILS') return;
       // 하위 메뉴 안의 항목을 누른 경우는 아래의 명령 실행이 맡는다.
       const panel = el.closest('.md-sub-panel');
       if (panel && sub.contains(panel)) return;
@@ -166,6 +192,7 @@ export class MenuBar {
       const cmdId = el.dataset.cmd!;
       const enabled = this.dispatcher.isEnabled(cmdId);
       el.classList.toggle('disabled', !enabled);
+      if (el instanceof HTMLButtonElement) el.disabled = !enabled;
       if (cmdId === 'file:save') {
         el.removeAttribute('title');
       }
@@ -187,6 +214,9 @@ export class MenuBar {
 
   private closeAll(): void {
     this.container.querySelectorAll('.md-sub.sub-open').forEach((o) => o.classList.remove('sub-open'));
+    this.openMenu?.querySelectorAll<HTMLDetailsElement>('details.md-sub[open]').forEach(sub => {
+      sub.open = false;
+    });
     this.openMenu?.classList.remove('open');
     this.openMenu = null;
   }

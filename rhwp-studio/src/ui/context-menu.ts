@@ -6,6 +6,7 @@ import { formatShortcutLabel } from '@/engine/navigation-keymap';
 export interface ContextMenuItem {
   type: 'command' | 'separator' | 'submenu';
   commandId?: string;
+  params?: Record<string, unknown>;
   label?: string;
   /** [iPad fix31] 체크 표시(지금 고른 배치 등) */
   checked?: boolean;
@@ -117,7 +118,7 @@ export class ContextMenu {
         e.stopPropagation();
         if (row.classList.contains('disabled')) return;
         this.hide();
-        this.dispatcher.dispatch(cmdId);
+        this.dispatcher.dispatch(cmdId, item.params);
       });
 
       menu.appendChild(row);
