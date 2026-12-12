@@ -7,6 +7,7 @@ import type { CommandServices } from '@/command/types';
 import type { DocumentSummary } from '@/core/wasm-bridge';
 import { ModalDialog } from './dialog';
 import { showToast } from './toast';
+import { displayedAuthor } from './document-author';
 
 const AUTHOR_KEY = 'rhwp-doc-author';
 
@@ -27,7 +28,7 @@ function rememberedAuthor(): string {
 
 function rememberAuthor(name: string): void {
   try {
-    if (name.trim()) localStorage.setItem(AUTHOR_KEY, name.trim());
+    if (displayedAuthor(name).trim()) localStorage.setItem(AUTHOR_KEY, name.trim());
   } catch { /* 저장 공간을 못 쓰면 기억하지 않는다 */ }
 }
 
@@ -93,7 +94,7 @@ html.rhwp-ios .doc-info-row input, html.rhwp-ios .doc-info-row .doc-info-side { 
       label.textContent = f.label;
       const input = f.multiline ? document.createElement('textarea') : document.createElement('input');
       if (input instanceof HTMLInputElement) input.type = 'text';
-      input.value = summary?.[f.key] ?? '';
+      input.value = f.key === 'author' ? displayedAuthor(summary?.author) : (summary?.[f.key] ?? '');
       input.dataset.docInfo = f.key;
       input.setAttribute('autocomplete', 'off');
       const id = `doc-info-${f.key}`;

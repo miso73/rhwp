@@ -156,13 +156,12 @@ pub fn write_content_hpf_with_parts(
         start_tag_attrs(&mut w, "opf:language", &[])?;
         text(&mut w, "ko")?;
         end_tag(&mut w, "opf:language")?;
-        start_tag_attrs(
+        // [iPad fix34] 지은이는 사용자가 넣는 칸이다 — 프로그램 이름(rhwp)을 채우지 않고 비워 둔다.
+        empty_tag(
             &mut w,
             "opf:meta",
             &[("name", "creator"), ("content", "text")],
         )?;
-        text(&mut w, "rhwp")?;
-        end_tag(&mut w, "opf:meta")?;
         empty_tag(
             &mut w,
             "opf:meta",
@@ -368,7 +367,11 @@ mod tests {
         let out = write_content_hpf(&["Contents/section0.xml".to_string()], &[], &[], None)
             .expect("serialize");
         let s = String::from_utf8(out).expect("utf8");
-        assert!(s.contains(r#"<opf:meta name="creator" content="text">rhwp</opf:meta>"#));
+        assert!(s.contains(r#"<opf:meta name="creator" content="text"/>"#));
+        assert!(
+            !s.contains(">rhwp<"),
+            "지은이를 프로그램 이름으로 채우지 않는다: {s}"
+        );
         assert!(s.contains(r#"<opf:itemref idref="section0" linear="yes"/>"#));
     }
 

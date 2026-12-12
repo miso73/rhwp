@@ -519,6 +519,9 @@ impl DocumentCore {
             .get(section_idx)
             .and_then(|section| section.paragraphs.get(parent_para_idx))
             .and_then(crate::renderer::composer::paragraph_flow_end);
+        // [iPad fix34] 지금 옆을 깎는 그림이면 그 띠가 깎아 둔 문단 범위를 바꾸기 전에 잰다.
+        let band_release =
+            self.sideways_band_release_plan(section_idx, parent_para_idx, control_idx);
         // JSON 파싱 (serde_json 사용 대신 수동 파싱 — 기존 패턴)
         // [Task #825] 픽쳐 속성 mutation 은 helper 로 분리 (머리말/꼬리말 path 와 공유).
         // [Issue #6204] 개체의 **배제 밴드 기하**를 변경 전에 찍어 둔다. 위치·크기가
@@ -663,6 +666,24 @@ impl DocumentCore {
         }
         if let Some(stored_end) = reflowed_body_end {
             self.finish_body_inline_object_reflow(section_idx, parent_para_idx, stored_end);
+        }
+        // [iPad fix34] 어울림 → 글자처럼·자리 차지·글 앞으로·글 뒤로: host 만이 아니라 띠가
+        // 깎아 둔 뒤 문단들도 전폭으로 돌아와야 한다(종전엔 왼쪽이 빈 채 남았다).
+        if let Some((range, stored_end)) = band_release {
+            let still_cuts = self
+                .resolve_picture_control_ref(section_idx, parent_para_idx, control_idx)
+                .is_ok_and(|pic| {
+                    !pic.common.treat_as_char
+                        && super::common::wrap_cuts_sideways(pic.common.text_wrap)
+                });
+            if !still_cuts {
+                let host_has_text = self.document.sections[section_idx]
+                    .paragraphs
+                    .get(parent_para_idx)
+                    .is_some_and(|para| !para.text.is_empty());
+                let skip_host = should_migrate_to_inline || (left_text_band && host_has_text);
+                self.release_float_band_rows(section_idx, range, stored_end, skip_host);
+            }
         }
         // 캡션 생성/삭제 시 자동번호를 재할당한다.
         if caption_created || caption_removed {
@@ -1506,6 +1527,9 @@ impl DocumentCore {
                 section_idx
             )));
         }
+        // [iPad fix34] 어울림 그림이 깎아 둔 문단 범위는 지우기 전에 잰다.
+        let band_release =
+            self.sideways_band_release_plan(section_idx, parent_para_idx, control_idx);
         let section = &mut self.document.sections[section_idx];
         if parent_para_idx >= section.paragraphs.len() {
             return Err(HwpError::RenderError(format!(
@@ -1546,6 +1570,9 @@ impl DocumentCore {
         Self::reflow_paragraph_line_segs_after_control_delete(para, &self.styles, self.dpi);
 
         section.raw_stream = None;
+        if let Some((range, stored_end)) = band_release {
+            self.release_float_band_rows(section_idx, range, stored_end, false);
+        }
         self.recompose_section(section_idx);
         self.paginate_if_needed();
 

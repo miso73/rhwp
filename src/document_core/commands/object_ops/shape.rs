@@ -461,6 +461,9 @@ impl DocumentCore {
             .get(section_idx)
             .and_then(|section| section.paragraphs.get(parent_para_idx))
             .and_then(crate::renderer::composer::paragraph_flow_end);
+        // [iPad fix34] 지금 옆을 깎는 도형이면 그 띠가 깎아 둔 문단 범위를 바꾸기 전에 잰다.
+        let band_release =
+            self.sideways_band_release_plan(section_idx, parent_para_idx, control_idx);
         let shape = self.resolve_shape_control_mut(section_idx, parent_para_idx, control_idx)?;
         let skew = validated_skew(shape, props_json)?;
         let caption_width_before = shape_caption_text_width(shape);
@@ -741,6 +744,33 @@ impl DocumentCore {
             was_tac,
             wrap_before,
         );
+        // [iPad fix34] host 뿐 아니라 띠가 깎아 둔 뒤 문단들도 전폭으로 되돌린다.
+        if let Some((range, stored_end)) = band_release {
+            let now = self
+                .resolve_shape_control_mut(section_idx, parent_para_idx, control_idx)
+                .ok()
+                .map(|shape| {
+                    let common = shape.common();
+                    (
+                        common.treat_as_char,
+                        super::common::wrap_cuts_sideways(common.text_wrap),
+                    )
+                });
+            if let Some((now_tac, cuts)) = now {
+                if now_tac || !cuts {
+                    let host_has_text = !self.document.sections[section_idx].paragraphs
+                        [parent_para_idx]
+                        .text
+                        .is_empty();
+                    self.release_float_band_rows(
+                        section_idx,
+                        range,
+                        stored_end,
+                        now_tac || host_has_text,
+                    );
+                }
+            }
+        }
 
         // 리플로우 + 렌더 트리 캐시 무효화
         let section = &mut self.document.sections[section_idx];
@@ -1206,6 +1236,10 @@ impl DocumentCore {
                 "지정된 컨트롤이 Shape이 아닙니다".to_string(),
             ));
         }
+        // [iPad fix34] 어울림 도형이 깎아 둔 문단 범위는 지우기 전에 잰다.
+        let band_release =
+            self.sideways_band_release_plan(section_idx, parent_para_idx, control_idx);
+        let para = &mut self.document.sections[section_idx].paragraphs[parent_para_idx];
 
         para.remove_control(control_idx);
         // 활성 필드 자신 또는 셀의 본문 소유자 번호를 같은 제거 결과로 갱신한다.
@@ -1221,9 +1255,13 @@ impl DocumentCore {
         );
 
         // line_segs 재계산: 도형 높이가 반영된 line_segs를 텍스트 기반으로 리셋
+        let para = &mut self.document.sections[section_idx].paragraphs[parent_para_idx];
         Self::reflow_paragraph_line_segs_after_control_delete(para, &self.styles, self.dpi);
 
-        section.raw_stream = None;
+        self.document.sections[section_idx].raw_stream = None;
+        if let Some((range, stored_end)) = band_release {
+            self.release_float_band_rows(section_idx, range, stored_end, false);
+        }
         self.recompose_section(section_idx);
         self.paginate_if_needed();
 

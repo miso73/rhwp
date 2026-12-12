@@ -2023,6 +2023,43 @@ export class InputHandler {
     }
   }
 
+  /**
+   * [iPad fix34] 키보드로 오른쪽 단추 메뉴를 연다(Option+M / Shift+F10).
+   * 그림·도형·표를 골라 두었으면 그 개체 위에, 아니면 커서 자리에 띄운다 — 마우스 오른쪽
+   * 단추와 같은 처리(onContextMenu)를 그 자리의 좌표로 태운다.
+   */
+  openContextMenuFromKeyboard(): boolean {
+    if (!this.active || !this.contextMenu) return false;
+    const center = (r: DOMRect) => ({ x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 40) });
+    let point: { x: number; y: number } | null = null;
+    const renderer = this.cursor.isInPictureObjectSelection()
+      ? this.pictureObjectRenderer
+      : this.cursor.isInTableObjectSelection() ? this.tableObjectRenderer : null;
+    const layer = (renderer as unknown as { layer?: HTMLElement } | null)?.layer;
+    if (layer) {
+      let union: { l: number; t: number; r: number; b: number } | null = null;
+      for (const child of Array.from(layer.children)) {
+        const r = child.getBoundingClientRect();
+        if (r.width <= 0 && r.height <= 0) continue;
+        union = union
+          ? { l: Math.min(union.l, r.left), t: Math.min(union.t, r.top), r: Math.max(union.r, r.right), b: Math.max(union.b, r.bottom) }
+          : { l: r.left, t: r.top, r: r.right, b: r.bottom };
+      }
+      if (union) point = center(new DOMRect(union.l, union.t, union.r - union.l, union.b - union.t));
+    }
+    if (!point) {
+      const caret = this.container.querySelector('.caret') as HTMLElement | null;
+      const r = caret?.getBoundingClientRect();
+      if (r && r.height > 0) point = { x: r.left + 1, y: r.top + r.height / 2 };
+    }
+    if (!point) point = center(this.container.getBoundingClientRect());
+    const event = new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: point.x, clientY: point.y, button: 2,
+    });
+    this.onContextMenu(event);
+    return true;
+  }
+
   /** 그림 객체 선택 컨텍스트 메뉴 항목 — [iPad fix31] 한컴 「개체」 메뉴 순서·항목. */
   private getPictureObjectContextMenuItems(): ContextMenuItem[] {
     const ref = this.cursor.getSelectedPictureRef();

@@ -125,7 +125,40 @@ pub(crate) fn update_changed_polygon_geometry(
     sa.raw_rendering = crate::serializer::control::serialize_affine_rendering(sa);
 }
 
+/// [iPad fix34] 본문 줄 옆을 깎는 배치(어울림·빈틈 없이·투과)인가.
+pub(crate) fn wrap_cuts_sideways(wrap: crate::model::shape::TextWrap) -> bool {
+    use crate::model::shape::TextWrap;
+    matches!(wrap, TextWrap::Square | TextWrap::Tight | TextWrap::Through)
+}
+
 impl DocumentCore {
+    /// [iPad fix34] 본문 문단의 개체가 지금 옆을 깎고 있으면, 그 띠가 깎아 둔 문단 범위와
+    /// host 의 저장 흐름 끝을 돌려준다. 개체를 지우거나 배치를 바꾸기 **전에** 부른다.
+    pub(crate) fn sideways_band_release_plan(
+        &self,
+        section_idx: usize,
+        para_idx: usize,
+        control_idx: usize,
+    ) -> Option<(std::ops::Range<usize>, Option<i32>)> {
+        let para = self
+            .document
+            .sections
+            .get(section_idx)?
+            .paragraphs
+            .get(para_idx)?;
+        let common = match para.controls.get(control_idx)? {
+            Control::Picture(picture) => &picture.common,
+            Control::Shape(shape) => shape.common(),
+            _ => return None,
+        };
+        if common.treat_as_char || !wrap_cuts_sideways(common.text_wrap) {
+            return None;
+        }
+        let stored_end = crate::renderer::composer::paragraph_flow_end(para);
+        let range = self.float_band_range_before_release(section_idx, para_idx)?;
+        Some((range, stored_end))
+    }
+
     /// 인라인 개체 편집 뒤 실제 줄과 후속 문단의 저장 흐름을 함께 갱신한다.
     pub(crate) fn reflow_body_inline_object_change(
         &mut self,

@@ -897,6 +897,142 @@ impl DocumentCore {
         ))
     }
 
+    /// [iPad fix34] 본문 문단 `para_idx` 를 열 상자 전폭으로 평범하게 다시 짠 줄.
+    fn plain_body_rows(&self, section_idx: usize, para_idx: usize) -> Option<Paragraph> {
+        let section = self.document.sections.get(section_idx)?;
+        let column_def = Self::find_column_def_for_paragraph(&section.paragraphs, para_idx);
+        let layout =
+            PageLayoutInfo::from_page_def(&section.section_def.page_def, &column_def, self.dpi);
+        let column_index = self
+            .para_column_map
+            .get(section_idx)
+            .and_then(|columns| columns.get(para_idx))
+            .copied()
+            .unwrap_or(0) as usize;
+        let column_area = layout
+            .column_areas
+            .get(column_index)
+            .or_else(|| layout.column_areas.first())
+            .unwrap_or(&layout.body_area);
+        let mut paragraph = section.paragraphs.get(para_idx)?.clone();
+        let para_style = self
+            .styles
+            .para_styles
+            .get(paragraph.para_shape_id as usize);
+        reflow_line_segs(
+            &mut paragraph,
+            ParagraphBox::body_for_style(column_area.width, para_style, self.dpi),
+            &self.styles,
+            self.dpi,
+        );
+        Some(paragraph)
+    }
+
+    fn rows_are_carved(&self, section_idx: usize, para_idx: usize) -> bool {
+        let Some(plain) = self.plain_body_rows(section_idx, para_idx) else {
+            return false;
+        };
+        let Some(full) = plain
+            .line_segs
+            .first()
+            .map(|seg| (seg.column_start, seg.segment_width))
+        else {
+            return false;
+        };
+        self.document.sections[section_idx].paragraphs[para_idx]
+            .line_segs
+            .iter()
+            .any(|seg| (seg.column_start, seg.segment_width) != full)
+    }
+
+    /// [iPad fix34] 본문 문단 `host` 의 개체가 지금 깎고 있는 문단 범위(host 포함).
+    ///
+    /// 개체를 지우거나 옆을 깎지 않는 배치로 바꾸기 **전에** 부른다. 띠를 잴 수 있으면 그 범위를,
+    /// 못 재는 형상(용지·쪽 기준 등)이면 host 다음부터 실제로 깎인 줄이 이어지는 문단까지를 돌려준다.
+    pub(crate) fn float_band_range_before_release(
+        &self,
+        section_idx: usize,
+        host: usize,
+    ) -> Option<std::ops::Range<usize>> {
+        let section = self.document.sections.get(section_idx)?;
+        if host >= section.paragraphs.len() {
+            return None;
+        }
+        if let Some((band_host, range, ..)) =
+            self.picture_band_owning_body_paragraph(section_idx, host)
+        {
+            if band_host == host {
+                return Some(range);
+            }
+        }
+        let mut end = host + 1;
+        while end < section.paragraphs.len()
+            && !section.paragraphs[end]
+                .controls
+                .iter()
+                .any(control_owns_body_band)
+            && self.rows_are_carved(section_idx, end)
+        {
+            end += 1;
+        }
+        Some(host..end)
+    }
+
+    /// [iPad fix34] 띠를 만든 개체가 사라졌거나(삭제) 더는 옆을 깎지 않을 때, 그 띠가 깎아 둔
+    /// 문단들을 열 상자 전폭으로 되돌리고 세로 흐름을 다시 잇는다. host 에 아직 띠를 만드는 개체가
+    /// 남아 있으면(다른 어울림 그림, 자리 차지로 바뀐 그림) 그 띠를 새로 투영한다.
+    ///
+    /// `skip_host` 는 host 줄을 호출자가 이미 다시 짠 경우(글자처럼 취급으로 옮김)에 쓴다.
+    pub(crate) fn release_float_band_rows(
+        &mut self,
+        section_idx: usize,
+        range: std::ops::Range<usize>,
+        stored_host_end: Option<i32>,
+        skip_host: bool,
+    ) {
+        let Some(len) = self
+            .document
+            .sections
+            .get(section_idx)
+            .map(|section| section.paragraphs.len())
+        else {
+            return;
+        };
+        let range = range.start..range.end.min(len);
+        if range.is_empty() {
+            return;
+        }
+        let first = if skip_host {
+            range.start + 1
+        } else {
+            range.start
+        };
+        for para_idx in first..range.end {
+            if let Some(plain) = self.plain_body_rows(section_idx, para_idx) {
+                let paragraph = &mut self.document.sections[section_idx].paragraphs[para_idx];
+                paragraph.replace_line_segs(plain.line_segs);
+            }
+        }
+        let hwp3_layout = self.document.layout_profile().hwp3_layout();
+        crate::renderer::composer::recalculate_section_vpos(
+            &mut self.document.sections[section_idx].paragraphs,
+            range.start,
+            Some(range.clone()),
+            stored_host_end,
+            &self.styles,
+            self.dpi,
+            hwp3_layout,
+        );
+        let host_still_owns_band = self.document.sections[section_idx].paragraphs[range.start]
+            .controls
+            .iter()
+            .any(control_owns_body_band);
+        if host_still_owns_band {
+            let _ = self.apply_body_edit_through_picture_band(section_idx, range.start, |_| {});
+        }
+        self.document.sections[section_idx].raw_stream = None;
+    }
+
     /// Apply one body-paragraph mutation through its complete Picture band.
     ///
     /// A Picture-band edit can change page flow enough to move its host into

@@ -212,6 +212,16 @@ export const editCommands: CommandDef[] = [
     },
   },
   {
+    // [iPad fix34] 매직 키보드 등 오른쪽 단추가 마땅치 않을 때 키보드로 오른쪽 단추 메뉴를 연다.
+    id: 'edit:context-menu',
+    label: '오른쪽 단추 메뉴 열기',
+    shortcutLabel: 'Alt+M',
+    canExecute: (ctx) => ctx.hasDocument,
+    execute(services) {
+      services.getInputHandler()?.openContextMenuFromKeyboard();
+    },
+  },
+  {
     id: 'edit:goto',
     opensDialog: true,
     label: t('command.edit.goto.label'),

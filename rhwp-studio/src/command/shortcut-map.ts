@@ -77,6 +77,10 @@ export const defaultShortcuts: [ShortcutDef, string][] = [
   [{ key: 'v', alt: true, shift: true }, 'edit:compare-documents'],
   [{ key: 'h', ctrl: true, shift: true }, 'edit:document-history'],
   // macOS 영문 입력에서 Option+G의 key는 ©가 되지만 물리 키는 KeyG로 유지된다.
+  // [iPad fix34] 오른쪽 단추 메뉴 — Option(Alt)+M(Menu), 기능 키가 있는 키보드는 Shift+F10.
+  [{ key: 'm', code: 'KeyM', alt: true }, 'edit:context-menu'],
+  [{ key: 'ㅡ', alt: true }, 'edit:context-menu'],
+  [{ key: 'f10', shift: true }, 'edit:context-menu'],
   [{ key: 'g', code: 'KeyG', alt: true }, 'edit:goto'],
   [{ key: 'ㅎ', alt: true }, 'edit:goto'],
 
