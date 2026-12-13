@@ -1,6 +1,7 @@
 import type { CommandDispatcher } from '@/command/dispatcher';
 import type { CommandRegistry } from '@/command/registry';
 import { formatShortcutLabel } from '@/engine/navigation-keymap';
+import { suppressNativeEditMenu } from './native-edit-menu';
 
 /** 컨텍스트 메뉴 항목 정의 */
 export interface ContextMenuItem {
@@ -27,6 +28,8 @@ export class ContextMenu {
   private el: HTMLDivElement | null = null;
   private escHandler: ((e: KeyboardEvent) => void) | null = null;
   private outsideHandler: ((e: MouseEvent) => void) | null = null;
+  /** [iPad fix35] 메뉴를 여느라 풀어 둔 입력칸 초점을 되돌린다. */
+  private restoreFocus: (() => void) | null = null;
 
   constructor(
     private dispatcher: CommandDispatcher,
@@ -145,6 +148,8 @@ export class ContextMenu {
   /** clientX/Y에 메뉴를 표시한다 */
   show(x: number, y: number, items: ContextMenuItem[]): void {
     this.hide();
+    // [iPad fix35] iPadOS 편집 메뉴(검정)가 앱 메뉴와 겹쳐 뜨지 않게 입력칸 초점을 잠시 푼다.
+    this.restoreFocus = suppressNativeEditMenu();
 
     const menu = document.createElement('div');
     menu.className = 'context-menu';
@@ -196,6 +201,9 @@ export class ContextMenu {
     }
     this.el?.remove();
     this.el = null;
+    const restore = this.restoreFocus;
+    this.restoreFocus = null;
+    restore?.();
   }
 
   /** 메뉴가 열려있는가? */

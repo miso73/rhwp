@@ -649,6 +649,10 @@ pre.dialog-pdf-import-json { margin: 0; max-height: 160px; overflow: auto; }
   z-index: 20000;
   padding: 4px 0;
   font-size: var(--font-size-base);
+  /* [iPad fix35] 메뉴 글자를 길게 눌러도 iPadOS 선택·편집 메뉴가 뜨지 않게 */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 /* [iPad fix31] 체크 표시 칸과 하위 메뉴 */
 .context-menu .cm-check {

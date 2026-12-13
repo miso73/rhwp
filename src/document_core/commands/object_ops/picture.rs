@@ -712,7 +712,17 @@ impl DocumentCore {
                         .then(|| crate::renderer::composer::inline_picture_occupied_size_hu(pic)),
                 )
             });
-        if band_geometry_before != band_geometry_after {
+        // [iPad fix35] 옆을 깎는 그림은 속성을 확인할 때마다 띠를 다시 투영한다 — 기하가 같아도
+        // 아직 투영되지 않은(넣자마자 글이 겹친) 그림을 「어울림」 확인으로 바로잡을 수 있게.
+        let cuts_sideways_now = parent_para_idx
+            < self.document.sections[section_idx].paragraphs.len()
+            && self
+                .resolve_picture_control_ref(section_idx, parent_para_idx, control_idx)
+                .is_ok_and(|pic| {
+                    !pic.common.treat_as_char
+                        && super::common::wrap_cuts_sideways(pic.common.text_wrap)
+                });
+        if band_geometry_before != band_geometry_after || cuts_sideways_now {
             // 재투영 실패는 이 편집의 실패가 아니다 — 밴드를 만들 수 없는 형상이면
             // 종전대로 recompose 에 맡긴다.
             let _ = self.apply_body_edit_through_picture_band(section_idx, parent_para_idx, |_| {});
@@ -2115,6 +2125,10 @@ impl DocumentCore {
 
         self.mark_section_dirty(section_idx);
         self.paginate_if_needed();
+        // [iPad fix35] 새 그림은 어울림이다 — 그 띠를 바로 본문 줄에 투영해야 글이 그림 옆으로
+        // 비켜 흐른다. 종전엔 속성에서 위치·크기를 바꿔야만 투영해, 넣자마자(그리고 속성에서
+        // 어울림 그대로 확인해도) 글이 그림 밑에 겹쳐 보였다. 띠를 못 재는 형상이면 조용히 지나간다.
+        let _ = self.apply_body_edit_through_picture_band(section_idx, para_idx, |_| {});
         // [Task #1151 v9 결함 F] page tree cache invalidate (v5 패턴).
         self.invalidate_page_tree_cache();
 

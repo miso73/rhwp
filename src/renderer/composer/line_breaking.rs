@@ -6480,10 +6480,14 @@ fn layout_picture_band_impl(
         body_left: px_to_hwpunit(paper_origin_px.0, dpi),
         body_top: px_to_hwpunit(paper_origin_px.1, dpi),
         // 밴드는 host 문단에서 시작한다 — 그 문단의 저장 절대 위치가 로컬 원점이다.
+        // [iPad fix35] 저장 줄이 없고 모두 rhwp 가 낸 줄(구현 표지)이면 그 첫 줄의 위치를 쓴다.
+        // 그 줄도 세로 흐름 재계산을 거친 절대 위치다 — 0 으로 두면 한 번 투영한 띠를 다시 투영할
+        // 때(위치 이동·속성 확인) 그림 띠가 host 위치만큼 아래로 밀렸다.
         band_abs_top: host
             .line_segs
             .iter()
             .find(|seg| seg.tag & 0x8000_0000 == 0)
+            .or_else(|| host.line_segs.first())
             .map(|seg| seg.vertical_pos)
             .unwrap_or(0),
     };
