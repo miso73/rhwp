@@ -510,6 +510,7 @@ export function cancelImagePlacement(this: any): void {
   this.imagePlacementDrag = null;
   this.hideImagePlacementOverlay();
   this.container.style.cursor = '';
+  this.container.style.touchAction = '';
 }
 
 export function showImagePlacementOverlay(this: any, x1: number, y1: number, x2: number, y2: number): void {
@@ -543,8 +544,13 @@ export function finishImagePlacement(this: any, e: MouseEvent): void {
 
   this.hideImagePlacementOverlay();
 
-  // 클릭 위치에서 hitTest → 삽입할 문단 결정
-  const hit = this.hitTestFromEvent(e);
+  // [iPad fix37] 그림의 왼쪽 위 모서리(끈 사각형의 시작이 아니라 실제 왼쪽 위)를 기준으로
+  // 넣을 문단과 위치를 정한다. 종전엔 문단을 손을 뗀 자리(오른쪽 아래)에서 골라, 그림이 그
+  // 아래 문단에 붙고 그림 위쪽 옆의 줄들은 어울림으로 비키지 않아 글이 그림 밑에 겹쳤다.
+  const anchorClientX = drag.isDragging ? Math.min(drag.startClientX, drag.currentClientX) : drag.startClientX;
+  const anchorClientY = drag.isDragging ? Math.min(drag.startClientY, drag.currentClientY) : drag.startClientY;
+  void e;
+  const hit = this.hitTestFromClientPoint(anchorClientX, anchorClientY);
   if (!hit) {
     this.imagePlacementDrag = null;
     this.container.style.cursor = 'crosshair';
@@ -598,8 +604,8 @@ export function finishImagePlacement(this: any, e: MouseEvent): void {
     const scrollContent = this.container.querySelector('#scroll-content');
     if (scrollContent) {
       const contentRect = scrollContent.getBoundingClientRect();
-      const dragContentX = drag.startClientX - contentRect.left;
-      const dragContentY = drag.startClientY - contentRect.top;
+      const dragContentX = anchorClientX - contentRect.left;
+      const dragContentY = anchorClientY - contentRect.top;
       const pageIdx = this.virtualScroll.getPageAtPoint(dragContentX, dragContentY);
       const pageOffset = this.virtualScroll.getPageOffset(pageIdx);
       const pageLeft = this.virtualScroll.getPageLeftResolved(pageIdx, scrollContent.clientWidth);
@@ -685,6 +691,7 @@ export function finishImagePlacement(this: any, e: MouseEvent): void {
   this.imagePlacementData = null;
   this.imagePlacementDrag = null;
   this.container.style.cursor = '';
+  this.container.style.touchAction = '';
 }
 
 export function moveSelectedTable(this: any, key: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight'): void {

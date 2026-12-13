@@ -1007,6 +1007,8 @@ export class InputHandler {
     this.imagePlacementData = { data, ext, fileName, naturalWidth, naturalHeight };
     this.imagePlacementDrag = null;
     this.container.style.cursor = 'crosshair';
+    // [iPad fix37] 넣을 자리를 끄는 동안 iPadOS 가 끌기를 화면 이동으로 가져가지 않게 한다.
+    this.container.style.touchAction = 'none';
   }
 
   /** 외부 파일 드롭 그림 삽입: 한컴처럼 원본 크기, 글자처럼 취급으로 바로 넣는다. */

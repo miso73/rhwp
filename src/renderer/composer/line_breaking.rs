@@ -6528,6 +6528,10 @@ fn layout_picture_band_impl(
     let mut space_metrics = Vec::new();
     let mut preserved_stored = Vec::new();
 
+    // [iPad fix37] 띠가 더 나아갈 수 없는 뒤 문단(새 단·쪽, 다른 띠의 주인, 다른 문단 상자)을 만나면
+    // 띠 전체를 포기하지 않고 그 앞에서 닫는다. 종전엔 띠를 통째로 버려, 아래쪽에 다른 어울림
+    // 그림이 있거나 들여쓴 문단이 있으면 새 그림 옆으로 글이 전혀 비키지 않았다.
+    let mut stopped_early = false;
     for (paragraph_index, paragraph) in paragraphs.iter().enumerate().skip(host_index) {
         if frame.top >= exclusion_end {
             break;
@@ -6537,16 +6541,33 @@ fn layout_picture_band_impl(
         // [#8399] host 앞의 나눔(구역 첫 문단의 구역 나눔 등)은 밴드가 시작하기 전의 경계다.
         // 밴드 안에서 새 단·쪽을 여는 것은 뒤 문단의 나눔뿐이다.
         let successor = paragraph_index != host_index;
-        if (successor && paragraph.column_type != ColumnBreakType::None)
-            || paragraph_style.is_some_and(|style| {
-                style.spacing_before.abs() > f64::EPSILON
-                    || style.spacing_after.abs() > f64::EPSILON
-                    || (successor && style.page_break_before)
-            })
-            || box_for(paragraph)?.effective() != host_horizontal
-            || (successor && paragraph.controls.iter().any(control_owns_body_band))
+        if successor
+            && (paragraph.column_type != ColumnBreakType::None
+                || paragraph_style.is_some_and(|style| style.page_break_before)
+                || box_for(paragraph)?.effective() != host_horizontal
+                || paragraph.controls.iter().any(control_owns_body_band))
         {
+            stopped_early = true;
+            break;
+        }
+        if !successor && box_for(paragraph)?.effective() != host_horizontal {
             return None;
+        }
+        // [iPad fix37] 문단 위·아래 간격: 세로 흐름 재계산(recalculate_section_vpos)과 같은
+        // 산식(앞 문단 아래 간격 + 이 문단 위 간격)으로 띠 안의 문단 사이를 띄운다. host 의 위
+        // 간격은 띠 원점(host 첫 줄) 앞이라 넣지 않는다. 종전엔 간격이 있는 문서에서 띠를 버렸다.
+        if successor {
+            let spacing_after = styles
+                .para_styles
+                .get(paragraphs[paragraph_index - 1].para_shape_id as usize)
+                .map(|style| style.spacing_after)
+                .unwrap_or(0.0);
+            let spacing_before = paragraph_style
+                .map(|style| style.spacing_before)
+                .unwrap_or(0.0);
+            frame.top = frame
+                .top
+                .saturating_add(px_to_hwpunit(spacing_after + spacing_before, dpi));
         }
 
         let mut input = paragraph.clone();
@@ -6587,6 +6608,7 @@ fn layout_picture_band_impl(
     // 없다(#8399: 한/글도 마지막 문단만 깎고 끝낸다). 다만 글이 있는 줄을 하나도 깎지 않았으면 밴드가
     // 흐름을 바꾸지 않는다 — 그 문단들의 줄은 평범한 소유자(빈 그림 문단은 #1151)가 낸다.
     let band_closed = frame.top >= exclusion_end
+        || stopped_early
         || (host_index + line_segs.len() == paragraphs.len()
             && paragraphs[host_index..]
                 .iter()

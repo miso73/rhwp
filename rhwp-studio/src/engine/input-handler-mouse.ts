@@ -395,6 +395,7 @@ export function onClick(this: any, e: MouseEvent): void {
     };
     this.showImagePlacementOverlay(e.clientX, e.clientY, e.clientX, e.clientY);
     document.addEventListener('mouseup', this.onMouseUpBound, { once: true });
+    armPlacementPointerFallback.call(this, this.imagePlacementDrag);
     return;
   }
 
@@ -2337,4 +2338,27 @@ function getRotatedCursor(dir: string, angleDeg: number): string {
     ne: 'nesw-resize', sw: 'nesw-resize',
   };
   return cursorMap[rotatedDir] ?? '';
+}
+
+/**
+ * [iPad fix37] iPad 트랙패드로 누른 채 끌면, iPadOS 가 끌기를 화면 이동 몸짓으로 가져가
+ * mouseup 을 보내지 않을 때가 있다(포인터는 pointercancel·pointerup 만 받음). 그러면 그림 넣기
+ * 끌기가 끝나지 않아 넣기가 「되었다 안 되었다」 했다. 같은 끌기에 대해 pointerup·pointercancel
+ * 이 오고 잠시 뒤에도 mouseup 이 처리되지 않았으면, 마지막으로 본 위치에서 끌기를 마친다.
+ */
+function armPlacementPointerFallback(this: any, drag: any): void {
+  const onPointerEnd = (pe: PointerEvent) => {
+    document.removeEventListener('pointerup', onPointerEnd, true);
+    document.removeEventListener('pointercancel', onPointerEnd, true);
+    setTimeout(() => {
+      if (!this.imagePlacementMode || this.imagePlacementDrag !== drag) return;
+      const usable = pe.type === 'pointerup' && (pe.clientX !== 0 || pe.clientY !== 0);
+      const x = usable ? pe.clientX : drag.currentClientX;
+      const y = usable ? pe.clientY : drag.currentClientY;
+      document.removeEventListener('mouseup', this.onMouseUpBound);
+      this.onMouseUp(new MouseEvent('mouseup', { clientX: x, clientY: y, button: 0, bubbles: true }));
+    }, 80);
+  };
+  document.addEventListener('pointerup', onPointerEnd, true);
+  document.addEventListener('pointercancel', onPointerEnd, true);
 }
