@@ -1,4 +1,5 @@
 import { memoCommand, memoInsertCommand } from './memo';
+import { pickFile, measureImageFile } from '../pick-file';
 import type { CommandDef } from '../types';
 import { hyperlinkCommand, editHyperlinkCommand, removeHyperlinkCommand } from './hyperlink';
 import { PicturePropsDialog } from '@/ui/picture-props-dialog';
@@ -129,29 +130,12 @@ export const insertCommands: CommandDef[] = [
     execute(services) {
       const ih = services.getInputHandler();
       if (!ih) return;
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = 'image/png,image/jpeg,image/gif,image/bmp,image/webp';
-      input.onchange = async () => {
-        const file = input.files?.[0];
-        if (!file) return;
-        let objectUrl = '';
+      // [iPad fix36] 고르는 동안 입력칸을 문서에 붙여 둔다(iPadOS 에서 change 가 사라지지 않게).
+      pickFile('image/png,image/jpeg,image/gif,image/bmp,image/webp', async (file) => {
         try {
           const data = new Uint8Array(await file.arrayBuffer());
           const ext = file.name.split('.').pop()?.toLowerCase() || 'png';
-          const img = new Image();
-          objectUrl = URL.createObjectURL(file);
-          await new Promise<void>((resolve, reject) => {
-            img.onload = () => {
-              if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
-                reject(new Error('이미지 크기를 확인할 수 없습니다.'));
-                return;
-              }
-              resolve();
-            };
-            img.onerror = () => reject(new Error('브라우저가 이 이미지 파일을 읽지 못했습니다.'));
-            img.src = objectUrl;
-          });
+          const img = await measureImageFile(file);
           ih.enterImagePlacementMode(data, ext, img.naturalWidth, img.naturalHeight, file.name);
           showToast({
             message: t('command.insert.execute.message'),
@@ -164,11 +148,8 @@ export const insertCommands: CommandDef[] = [
             message: t('command.insert.execute.message.x56c45a', { p1: msg }),
             durationMs: 6000,
           });
-        } finally {
-          if (objectUrl) URL.revokeObjectURL(objectUrl);
         }
-      };
-      input.click();
+      });
     },
   },
   {

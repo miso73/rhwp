@@ -17,6 +17,7 @@ import {
 import { clearObjectEditingPage, summarizeObjectSelection } from './object-selection-page';
 import type { CellPathLike } from '@/core/types';
 import { showToast } from '@/ui/toast';
+import { pickFile, measureImageFile } from '@/command/pick-file';
 
 type PictureObjectRef = {
   sec: number;
@@ -157,29 +158,12 @@ function controlToRef(ctrl: any, pageIndex?: number): PictureObjectRef {
  * 개체 틀 크기는 유지된다 (한컴 placeholder 는 틀에 그림을 맞춤).
  */
 export function promptAssignPictureImage(this: any, ref: PictureObjectRef): void {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = 'image/png,image/jpeg,image/gif,image/bmp,image/webp';
-  input.onchange = async () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    let objectUrl = '';
+  // [iPad fix36] 고르는 동안 입력칸을 문서에 붙여 둔다(iPadOS 에서 change 가 사라지지 않게).
+  pickFile('image/png,image/jpeg,image/gif,image/bmp,image/webp', async (file) => {
     try {
       const data = new Uint8Array(await file.arrayBuffer());
       const ext = file.name.split('.').pop()?.toLowerCase() || 'png';
-      const img = new Image();
-      objectUrl = URL.createObjectURL(file);
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => {
-          if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
-            reject(new Error('이미지 크기를 확인할 수 없습니다.'));
-            return;
-          }
-          resolve();
-        };
-        img.onerror = () => reject(new Error('브라우저가 이 이미지 파일을 읽지 못했습니다.'));
-        img.src = objectUrl;
-      });
+      const img = await measureImageFile(file);
       const cellPathJson = hasCellPath(ref) ? JSON.stringify(ref.cellPath) : '';
       // 지정 후에는 실그림이므로 placeholder 선택 상태를 먼저 해제한다
       // (스냅샷 실행의 full refresh 가 stale 선택 표시를 남기지 않도록).
@@ -202,11 +186,8 @@ export function promptAssignPictureImage(this: any, ref: PictureObjectRef): void
         message: `그림을 지정할 수 없습니다.\n${msg}`,
         durationMs: 6000,
       });
-    } finally {
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     }
-  };
-  input.click();
+  });
 }
 
 export function findPictureAtClick(this: any,
