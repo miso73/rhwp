@@ -18,6 +18,7 @@ import { getUserFontBytes } from '@/view/user-fonts';
 import { PdfBuilder, deflate, canvasToBlob, enc, f, pdfString, pdfDate } from './pdf-export';
 import { buildTrueTypeSubset, type PathCommand } from './pdf-font-subset';
 import { parseCanvasFont, parseCssColor, type ParsedFont } from './pdf-canvas-parse';
+import { woff2ToSfnt } from './woff2-to-sfnt';
 
 const RENDER_SCALE = 2.5; // 96dpi × 2.5 = 240dpi
 const PX_TO_PT = 72 / 96;
@@ -95,6 +96,8 @@ interface LoadedFont {
   fk: FontkitFont;
   weightClass: number;
   subset: SubsetState | null;
+  /** 같은 글자열의 배치 결과를 다시 쓴다(본문은 글자 하나씩 그려 같은 글자가 많다). */
+  layouts: Map<string, ReturnType<FontkitFont['layout']> | null>;
 }
 
 type FontkitModule = { create(buf: Uint8Array): FontkitFont };
@@ -121,11 +124,15 @@ class FontSupply {
         try {
           const buf = await getBytes();
           if (!buf || buf.byteLength < 12) return null;
-          const bytes = new Uint8Array(buf);
+          let bytes = await woffToSfnt(new Uint8Array(buf));
+          if (bytes[0] === 0x77 && bytes[1] === 0x4f && bytes[2] === 0x46 && bytes[3] === 0x32) {
+            // 'wOF2': Brotli 만 fontkit 에 맡기고 평범한 글꼴로 되살린다(메모리 절약).
+            bytes = woff2ToSfnt(this.fontkit.create(bytes) as unknown as Parameters<typeof woff2ToSfnt>[0]);
+          }
           const fk = this.fontkit.create(bytes);
           if (!fk || typeof fk.hasGlyphForCodePoint !== 'function') return null; // 글꼴 모음(TTC) 등
           const weightClass = fk['OS/2']?.usWeightClass ?? 400;
-          return { key, fk, weightClass, subset: null };
+          return { key, fk, weightClass, subset: null, layouts: new Map() };
         } catch (e) {
           console.warn('[pdf-export] 글꼴을 읽지 못함', key, e);
           return null;
@@ -262,6 +269,63 @@ async function writeFonts(pdf: PdfBuilder, used: LoadedFont[]): Promise<void> {
   }
 }
 
+async function inflateZlib(data: Uint8Array): Promise<Uint8Array> {
+  const DS = (globalThis as { DecompressionStream?: typeof DecompressionStream }).DecompressionStream;
+  if (!DS) throw new Error('압축 풀기를 지원하지 않는 브라우저');
+  const stream = new Blob([data as BlobPart]).stream().pipeThrough(new DS('deflate'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/**
+ * [iPad fix40] WOFF(1.0) → 일반 TrueType/OpenType 바이트.
+ *
+ * fontkit 은 WOFF 글꼴의 표를 읽을 때마다(글리프 하나 그릴 때마다) glyf 표 전체를 JS 로 다시
+ * 압축 풀어, 글자가 많은 문서에서 메모리가 수백 MB 로 불고 iPad 앱이 멈췄다(함초롬바탕·
+ * 함초롬돋움·내 글꼴이 WOFF). 미리 한 번만 풀어 평범한 글꼴 파일로 바꿔 넘긴다.
+ */
+export async function woffToSfnt(woff: Uint8Array): Promise<Uint8Array> {
+  const dv = new DataView(woff.buffer, woff.byteOffset, woff.byteLength);
+  if (dv.getUint32(0) !== 0x774f4646) return woff; // 'wOFF'
+  const flavor = dv.getUint32(4);
+  const numTables = dv.getUint16(12);
+  const tables: Array<{ tag: number; checksum: number; data: Uint8Array }> = [];
+  for (let i = 0; i < numTables; i++) {
+    const at = 44 + i * 20;
+    const tag = dv.getUint32(at);
+    const offset = dv.getUint32(at + 4);
+    const compLength = dv.getUint32(at + 8);
+    const origLength = dv.getUint32(at + 12);
+    const checksum = dv.getUint32(at + 16);
+    const raw = woff.subarray(offset, offset + compLength);
+    const data = compLength < origLength ? await inflateZlib(raw) : raw;
+    tables.push({ tag, checksum, data: data.subarray(0, origLength) });
+  }
+  tables.sort((a, b) => (a.tag >>> 0) - (b.tag >>> 0));
+  let entrySelector = 0;
+  while ((1 << (entrySelector + 1)) <= numTables) entrySelector++;
+  const searchRange = (1 << entrySelector) * 16;
+  let size = 12 + numTables * 16;
+  for (const t of tables) size += (t.data.length + 3) & ~3;
+  const out = new Uint8Array(size);
+  const ov = new DataView(out.buffer);
+  ov.setUint32(0, flavor);
+  ov.setUint16(4, numTables);
+  ov.setUint16(6, searchRange);
+  ov.setUint16(8, entrySelector);
+  ov.setUint16(10, numTables * 16 - searchRange);
+  let off = 12 + numTables * 16;
+  tables.forEach((t, i) => {
+    const at = 12 + i * 16;
+    ov.setUint32(at, t.tag);
+    ov.setUint32(at + 4, t.checksum);
+    ov.setUint32(at + 8, off);
+    ov.setUint32(at + 12, t.data.length);
+    out.set(t.data, off);
+    off += (t.data.length + 3) & ~3;
+  });
+  return out;
+}
+
 function coversText(fk: FontkitFont, text: string): boolean {
   for (const ch of text) {
     const cp = ch.codePointAt(0) ?? 0;
@@ -349,6 +413,51 @@ function replayOnCanvas(ctx: CanvasRenderingContext2D, run: TextRun): void {
   }
 }
 
+const BAND_ROWS = 256;
+
+/**
+ * 캔버스를 RGB 로 압축(Flate)한다. 띠씩 읽어 압축 흐름에 넣고, 전부 흰색이면 null.
+ * 너무 크면(사진 위주) 브라우저 JPEG 로 바꾼다.
+ */
+async function encodeCanvasRgb(
+  canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, W: number, H: number,
+): Promise<{ data: Uint8Array; filter: string } | null> {
+  const CS = (globalThis as { CompressionStream?: typeof CompressionStream }).CompressionStream;
+  let blank = true;
+  let flate: Uint8Array | null = null;
+  if (CS) {
+    const cs = new CS('deflate');
+    const writer = cs.writable.getWriter();
+    const out = new Response(cs.readable).arrayBuffer();
+    for (let y = 0; y < H; y += BAND_ROWS) {
+      const h = Math.min(BAND_ROWS, H - y);
+      const px = ctx.getImageData(0, y, W, h).data;
+      const rgb = new Uint8Array(W * h * 3);
+      for (let s = 0, d = 0; s < px.length; s += 4, d += 3) {
+        const r = px[s]; const g = px[s + 1]; const b = px[s + 2];
+        rgb[d] = r; rgb[d + 1] = g; rgb[d + 2] = b;
+        if (blank && (r !== 255 || g !== 255 || b !== 255)) blank = false;
+      }
+      await writer.write(rgb);
+    }
+    await writer.close();
+    flate = new Uint8Array(await out);
+    if (blank) return null;
+    if (flate.length <= FLATE_MAX_BYTES) return { data: flate, filter: '/FlateDecode' };
+  } else {
+    for (let y = 0; y < H && blank; y += BAND_ROWS) {
+      const px = ctx.getImageData(0, y, W, Math.min(BAND_ROWS, H - y)).data;
+      for (let s = 0; s < px.length; s += 4) {
+        if (px[s] !== 255 || px[s + 1] !== 255 || px[s + 2] !== 255) { blank = false; break; }
+      }
+    }
+    if (blank) return null;
+  }
+  const jpeg = new Uint8Array(await (await canvasToBlob(canvas, 'image/jpeg', JPEG_QUALITY)).arrayBuffer());
+  if (flate && flate.length <= jpeg.length) return { data: flate, filter: '/FlateDecode' };
+  return { data: jpeg, filter: '/DCTDecode' };
+}
+
 function safe<T>(fn: () => T, fallback: T): T {
   try { return fn(); } catch { return fallback; }
 }
@@ -394,6 +503,8 @@ export async function buildVectorTextPdf(
 
   let vectorRuns = 0;
   let rasterRuns = 0;
+  const chosen = new Map<string, LoadedFont | null>();
+  let src: HTMLCanvasElement | null = null;
 
   setMarks(false, false, false);
   try {
@@ -406,6 +517,11 @@ export async function buildVectorTextPdf(
     try { await (document as Document & { fonts?: FontFaceSet }).fonts?.ready; } catch { /* 무시 */ }
     await new Promise((r) => setTimeout(r, 250));
 
+    warm.width = 0; warm.height = 0;
+    // [fix40] iPad Safari 는 쪽마다 새 캔버스를 만들면 메모리를 늦게 돌려줘 한도를 넘긴다.
+    // 캔버스 하나를 모든 쪽에서 다시 쓰고, 끝나면 크기를 0 으로 돌려 즉시 반납한다.
+    src = document.createElement('canvas');
+    const sctx = src.getContext('2d', { willReadFrequently: true })!;
     for (let i = 0; i < pageCount; i++) {
       onProgress(i + 1, pageCount);
       await nextFrame();
@@ -414,8 +530,6 @@ export async function buildVectorTextPdf(
       const hPt = info.height * PX_TO_PT;
 
       // 1) 글자는 받아 적고 나머지만 그린다
-      const src = document.createElement('canvas');
-      const sctx = src.getContext('2d', { willReadFrequently: true })!;
       const runs: TextRun[] = [];
       const release = captureRuns(sctx, runs);
       try {
@@ -438,51 +552,48 @@ export async function buildVectorTextPdf(
         if (!run.text || !run.text.trim()) continue;
         const pf = parseCanvasFont(run.font);
         const color = parseCssColor(run.kind === 'fill' ? run.fill : run.stroke);
-        const lf = pf && color ? await chooseFont(supply, pf, run.text) : null;
+        let lf: LoadedFont | null = null;
+        if (pf && color) {
+          const ck = `${run.font}\u0000${run.text}`;
+          if (chosen.has(ck)) lf = chosen.get(ck) ?? null;
+          else { lf = await chooseFont(supply, pf, run.text); chosen.set(ck, lf); }
+        }
         let lay: Planned['lay'] | null = null;
         if (lf) {
-          try {
-            lay = lf.fk.layout(run.text);
-            // 배치 결과에 빈 글리프(.notdef)가 끼면 벡터로 쓰지 않는다.
-            if (!lay.glyphs.length || lay.glyphs.some((g) => g.id === 0 && (g.codePoints ?? []).some((c) => c > 0x20))) lay = null;
-          } catch { lay = null; }
+          if (lf.layouts.has(run.text)) lay = lf.layouts.get(run.text) ?? null;
+          else {
+            try {
+              lay = lf.fk.layout(run.text);
+              // 배치 결과에 빈 글리프(.notdef)가 끼면 벡터로 쓰지 않는다.
+              if (!lay.glyphs.length || lay.glyphs.some((g) => g.id === 0 && (g.codePoints ?? []).some((c) => c > 0x20))) lay = null;
+            } catch { lay = null; }
+            lf.layouts.set(run.text, lay);
+          }
         }
         if (pf && color && lf && lay) planned.push({ run, pf, lf, color, lay });
         else { replayOnCanvas(sctx, run); rasterRuns++; }
       }
 
       // 3) 남은 그림(흰 바탕 위). 아무것도 없으면 넣지 않는다.
+      // [iPad fix40] 쪽 그림 하나를 통째로 픽셀 배열로 꺼내지 않고 띠(256줄)씩 꺼내 압축 흐름에
+      // 흘려 보낸다. 보조 캔버스도 두지 않는다(같은 캔버스 뒤쪽에 흰 바탕을 깐다). iPad 의
+      // 메모리 부담을 크게 줄인다.
       let content = '';
       let xobj = '';
-      const flat = document.createElement('canvas');
-      flat.width = W; flat.height = H;
-      const ctx = flat.getContext('2d', { willReadFrequently: true })!;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, W, H);
-      ctx.drawImage(src, 0, 0);
-      src.width = src.height = 0;
-      const rgba = ctx.getImageData(0, 0, W, H).data;
-      let blank = true;
-      for (let s = 0; s < rgba.length; s += 4) {
-        if (rgba[s] !== 255 || rgba[s + 1] !== 255 || rgba[s + 2] !== 255) { blank = false; break; }
-      }
-      if (!blank) {
-        const rgb = new Uint8Array(W * H * 3);
-        for (let s = 0, d = 0; s < rgba.length; s += 4, d += 3) {
-          rgb[d] = rgba[s]; rgb[d + 1] = rgba[s + 1]; rgb[d + 2] = rgba[s + 2];
-        }
-        let imgData = await deflate(rgb);
-        let filter = '/FlateDecode';
-        if (!imgData || imgData.length > FLATE_MAX_BYTES) {
-          const jpeg = new Uint8Array(await (await canvasToBlob(flat, 'image/jpeg', JPEG_QUALITY)).arrayBuffer());
-          if (!imgData || jpeg.length < imgData.length) { imgData = jpeg; filter = '/DCTDecode'; }
-        }
+      sctx.save();
+      sctx.setTransform(1, 0, 0, 1, 0, 0);
+      sctx.globalCompositeOperation = 'destination-over';
+      sctx.fillStyle = '#ffffff';
+      sctx.fillRect(0, 0, W, H);
+      sctx.restore();
+      const image = await encodeCanvasRgb(src, sctx, W, H);
+      if (image) {
         const imgId = pdf.reserve();
-        pdf.stream(imgId, ` /Type /XObject /Subtype /Image /Width ${W} /Height ${H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter ${filter}`, imgData);
+        pdf.stream(imgId, ` /Type /XObject /Subtype /Image /Width ${W} /Height ${H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter ${image.filter}`, image.data);
         content += `q ${f(wPt)} 0 0 ${f(hPt)} 0 0 cm /Im0 Do Q\n`;
         xobj = `/XObject << /Im0 ${imgId} 0 R >>`;
       }
-      flat.width = flat.height = 0;
+      src.width = src.height = 0;
 
       // 4) 글자를 벡터로
       const F: Mat = [PX_TO_PT / scale, 0, 0, -PX_TO_PT / scale, 0, hPt];
@@ -590,6 +701,7 @@ export async function buildVectorTextPdf(
       pageIds.push(pageId);
     }
   } finally {
+    if (src) { src.width = 0; src.height = 0; }
     setMarks(saved.para, saved.ctrl, saved.tb);
   }
 
