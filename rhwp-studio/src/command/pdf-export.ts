@@ -47,16 +47,16 @@ function mul(m: Mat, n: Mat): Mat {
 
 interface Glyph { ch: string; m: Mat; size: number; width: number }
 
-const enc = new TextEncoder();
+export const enc = new TextEncoder();
 
-async function deflate(data: Uint8Array): Promise<Uint8Array | null> {
+export async function deflate(data: Uint8Array): Promise<Uint8Array | null> {
   const CS = (globalThis as { CompressionStream?: typeof CompressionStream }).CompressionStream;
   if (!CS) return null;
   const stream = new Blob([data as BlobPart]).stream().pipeThrough(new CS('deflate'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
+export function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('쪽 그림을 만들지 못했습니다'))), type, quality);
   });
@@ -137,7 +137,7 @@ function extractGlyphs(svgText: string): Glyph[] {
   return out;
 }
 
-class PdfBuilder {
+export class PdfBuilder {
   private chunks: Uint8Array[] = [];
   private length = 0;
   private offsets: number[] = [0];
@@ -176,16 +176,16 @@ class PdfBuilder {
   }
 }
 
-function pdfString(s: string): string {
+export function pdfString(s: string): string {
   // UTF-16BE 16진 문자열 (BOM 포함)
   let hex = 'FEFF';
   for (let i = 0; i < s.length; i++) hex += s.charCodeAt(i).toString(16).padStart(4, '0');
   return `<${hex.toUpperCase()}>`;
 }
 
-const f = (n: number) => (Math.abs(n) < 1e-6 ? '0' : Number(n.toFixed(4)).toString());
+export const f = (n: number) => (Math.abs(n) < 1e-6 ? '0' : Number(n.toFixed(4)).toString());
 
-function pdfDate(d: Date): string {
+export function pdfDate(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0');
   const tz = -d.getTimezoneOffset();
   const sign = tz >= 0 ? '+' : '-';
@@ -199,7 +199,25 @@ export function pdfFileNameFor(fileName: string): string {
 
 const nextFrame = () => new Promise<void>((r) => setTimeout(r, 0));
 
+/**
+ * [iPad fix39] 글자를 진짜 글자(글꼴을 실은 벡터)로 쓰는 PDF 를 먼저 만들고, 그 과정이 실패하면
+ * 예전 방식(쪽 그림 + 보이지 않는 글자 층)으로 만든다.
+ */
 export async function buildDocumentPdf(
+  services: CommandServices,
+  onProgress: (current: number, total: number) => void,
+): Promise<PdfExportResult> {
+  try {
+    const { buildVectorTextPdf } = await import('./pdf-export-vector');
+    return await buildVectorTextPdf(services, onProgress);
+  } catch (err) {
+    console.warn('[pdf-export] 벡터 글자 PDF 실패 — 쪽 그림 방식으로 만든다:', err);
+    return buildRasterPdf(services, onProgress);
+  }
+}
+
+/** 예전 방식: 쪽 그림 + 보이지 않는 글자 층. */
+export async function buildRasterPdf(
   services: CommandServices,
   onProgress: (current: number, total: number) => void,
 ): Promise<PdfExportResult> {

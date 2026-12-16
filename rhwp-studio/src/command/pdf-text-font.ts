@@ -14,7 +14,7 @@
 
 const FONT_NAME = 'RhwpGlyphLess';
 
-class Bytes {
+export class Bytes {
   private out: number[] = [];
   u8(v: number): this { this.out.push(v & 0xff); return this; }
   u16(v: number): this { return this.u8(v >> 8).u8(v); }
@@ -28,7 +28,7 @@ class Bytes {
   done(): Uint8Array { return Uint8Array.from(this.out); }
 }
 
-function checksum(data: Uint8Array): number {
+export function checksum(data: Uint8Array): number {
   let sum = 0;
   const padded = data.length % 4 === 0 ? data : Uint8Array.from([...data, ...new Array(4 - (data.length % 4)).fill(0)]);
   for (let i = 0; i < padded.length; i += 4) {
@@ -37,7 +37,7 @@ function checksum(data: Uint8Array): number {
   return sum >>> 0;
 }
 
-function utf16be(s: string): number[] {
+export function utf16be(s: string): number[] {
   const out: number[] = [];
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); out.push(c >> 8, c & 0xff); }
   return out;

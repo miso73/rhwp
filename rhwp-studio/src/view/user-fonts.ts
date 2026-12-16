@@ -103,6 +103,23 @@ async function readBytes(id: string): Promise<ArrayBuffer | null> {
   return res ? res.arrayBuffer() : null;
 }
 
+/**
+ * [iPad fix39] 글꼴 이름으로 내 글꼴 파일 바이트를 찾는다(PDF 에 글꼴을 실을 때 쓴다).
+ * 등록한 이름 가운데 하나와 같으면(대소문자·빈칸 무시) 그 파일을 돌려준다.
+ */
+export async function getUserFontBytes(family: string): Promise<ArrayBuffer | null> {
+  const norm = (v: string) => v.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+  const want = norm(family);
+  for (const meta of loadMeta()) {
+    if (!meta.names.some((n) => norm(n) === want)) continue;
+    try {
+      const bytes = await readBytes(meta.id);
+      if (bytes) return bytes;
+    } catch { /* 저장소를 못 읽으면 다음 후보 */ }
+  }
+  return null;
+}
+
 function upsertMeta(meta: UserFontMeta): void {
   const list = loadMeta().filter(m => m.id !== meta.id);
   list.push(meta);
