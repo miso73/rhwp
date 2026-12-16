@@ -8,11 +8,16 @@
  *   240dpi 로 그려 넣는다. 그래서 글꼴·글자 모양·표·그림이 화면에 보이는 그대로 담긴다.
  *   글자 위주 쪽은 무손실(Flate), 사진이 많아 무손실이 지나치게 큰 쪽만 JPEG 로 넣는다.
  * - 글자 층: 같은 쪽의 SVG 배치에서 글자 위치를 읽어 보이지 않는 글자(렌더 모드 3)를
- *   겹쳐 넣는다. PDF 에서 글자 찾기·복사가 된다. 글꼴 파일을 싣지 않는 Type3 빈 글리프
- *   글꼴을 써서 어느 PDF 보기 앱에서도 글꼴 경고가 나지 않는다.
+ *   겹쳐 넣는다. PDF 에서 글자 찾기·복사·고르기가 된다. [iPad fix38] 윤곽 없는 글리프
+ *   하나뿐인 작은 TrueType 글꼴(pdf-text-font.ts)을 Identity-H 로 실어, iPhone·iPad 에서도
+ *   글자를 골라 「말하기」로 읽을 수 있다(종전 Type3 크기 0 글리프는 고를 수 없었다).
+ *   낱말 사이 빈칸도 넣어 읽을 때 낱말이 붙지 않게 하고, 문서 언어를 한국어로 적는다.
  * - 화면 보조 표시(문단 부호·조판 부호·투명 선)는 끄고 그린 뒤 원래대로 돌려 놓는다.
  */
 import type { CommandServices } from './types';
+import {
+  buildGlyphlessTtf, cidToGidMapAllToGlyph1, identityToUnicodeCMap, glyphCode, GLYPHLESS_FONT_NAME,
+} from './pdf-text-font';
 
 const RENDER_SCALE = 2.5; // 96dpi × 2.5 = 240dpi
 const PX_TO_PT = 72 / 96;
@@ -118,9 +123,10 @@ function extractGlyphs(svgText: string): Glyph[] {
       chars.forEach((ch, i) => {
         if (xs[i] !== undefined) cx = xs[i];
         if (ys[i] !== undefined) cy = ys[i];
-        if (ch.trim()) {
+        // [iPad fix38] 빈칸도 넣는다 — 낱말 경계가 있어야 고르기·말하기가 낱말 단위로 된다.
+        if (ch.trim() || ch === ' ' || ch === '\u00a0' || ch === '\u3000') {
           // 글자 공간: 원점 (cx,cy) 기준선, y 위쪽이 양수 → SVG 에서는 아래쪽이 양수라 뒤집는다.
-          out.push({ ch, m: mul(base, [1, 0, 0, -1, cx, cy]), size, width: widths[i] });
+          out.push({ ch: ch.trim() ? ch : ' ', m: mul(base, [1, 0, 0, -1, cx, cy]), size, width: widths[i] });
         }
         cx += widths[i];
       });
@@ -177,12 +183,6 @@ function pdfString(s: string): string {
   return `<${hex.toUpperCase()}>`;
 }
 
-function utf16Hex(ch: string): string {
-  let hex = '';
-  for (let i = 0; i < ch.length; i++) hex += ch.charCodeAt(i).toString(16).padStart(4, '0');
-  return hex.toUpperCase();
-}
-
 const f = (n: number) => (Math.abs(n) < 1e-6 ? '0' : Number(n.toFixed(4)).toString());
 
 function pdfDate(d: Date): string {
@@ -224,19 +224,9 @@ export async function buildDocumentPdf(
   const pagesId = pdf.reserve();
   const infoId = pdf.reserve();
   const pageIds: number[] = [];
-  // 글자 층: 고유 글자마다 (글꼴 번호, 코드). Type3 글꼴은 256자씩.
-  const charIndex = new Map<string, number>();
-  const charList: string[] = [];
-  const codeOf = (ch: string) => {
-    let k = charIndex.get(ch);
-    if (k === undefined) { k = charList.length; charIndex.set(ch, k); charList.push(ch); }
-    return k;
-  };
-  const fontIds: number[] = [];
-  const fontIdFor = (fi: number) => {
-    while (fontIds.length <= fi) fontIds.push(pdf.reserve());
-    return fontIds[fi];
-  };
+  // [iPad fix38] 글자 층 글꼴: 빈 글리프 TrueType 하나(Type0/Identity-H). 쓰일 때만 싣는다.
+  const textFontId = pdf.reserve();
+  let textFontUsed = false;
 
   setMarks(false, false, false);
   try {
@@ -295,32 +285,33 @@ export async function buildDocumentPdf(
       try { glyphs = extractGlyphs(wasm.renderPageSvg(i)); } catch (e) { console.warn('[pdf-export] 글자 층 생략:', e); }
       const F: Mat = [PX_TO_PT, 0, 0, -PX_TO_PT, 0, hPt];
       let content = `q ${f(wPt)} 0 0 ${f(hPt)} 0 0 cm /Im0 Do Q\n`;
-      const usedFonts = new Set<number>();
+      let pageHasText = false;
       if (glyphs.length) {
         content += 'BT 3 Tr\n';
-        let curFont = -1; let curSize = -1; let curTz = -1;
+        let curSize = -1; let curTz = -1;
         for (const g of glyphs) {
-          const k = codeOf(g.ch);
-          const fi = Math.floor(k / 256);
-          const code = k % 256;
-          usedFonts.add(fi);
-          if (fi !== curFont || g.size !== curSize) {
-            content += `/T${fi} ${f(g.size)} Tf\n`;
-            curFont = fi; curSize = g.size;
+          const code = glyphCode(g.ch);
+          if (!code || !(g.size > 0)) continue;
+          if (g.size !== curSize) {
+            content += `/TX ${f(g.size)} Tf\n`;
+            curSize = g.size;
           }
+          // 글리프 폭이 1em(1000) 이라 가로 비율로 실제 글자 폭에 맞춘다.
           const tz = Math.max(1, Math.round((g.width / g.size) * 1000) / 10);
           if (tz !== curTz) { content += `${tz} Tz\n`; curTz = tz; }
           const m = mul(F, g.m);
-          content += `${m.map(f).join(' ')} Tm <${code.toString(16).padStart(2, '0')}> Tj\n`;
+          content += `${m.map(f).join(' ')} Tm <${code}> Tj\n`;
+          pageHasText = true;
         }
         content += 'ET\n';
       }
+      if (pageHasText) textFontUsed = true;
       const raw = enc.encode(content);
       const packed = await deflate(raw);
       const contentId = pdf.reserve();
       pdf.stream(contentId, packed ? ' /Filter /FlateDecode' : '', packed ?? raw);
 
-      const fontRes = [...usedFonts].map((fi) => `/T${fi} ${fontIdFor(fi)} 0 R`).join(' ');
+      const fontRes = pageHasText ? `/TX ${textFontId} 0 R` : '';
       const pageId = pdf.reserve();
       pdf.obj(pageId, `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${f(wPt)} ${f(hPt)}] `
         + `/Resources << /XObject << /Im0 ${imgId} 0 R >>${fontRes ? ` /Font << ${fontRes} >>` : ''} >> `
@@ -331,36 +322,36 @@ export async function buildDocumentPdf(
     setMarks(saved.para, saved.ctrl, saved.tb);
   }
 
-  // Type3 빈 글리프 글꼴 (글꼴 파일 없이 찾기·복사용)
-  const emptyProc = pdf.reserve();
-  pdf.stream(emptyProc, '', enc.encode('1000 0 0 0 0 0 d1'));
-  for (let fi = 0; fi < fontIds.length; fi++) {
-    const chars = charList.slice(fi * 256, fi * 256 + 256);
-    const n = chars.length;
-    const procs = chars.map((_, c) => `/g${c} ${emptyProc} 0 R`).join(' ');
-    const diffs = chars.map((_, c) => `/g${c}`).join(' ');
-    let cmap = '/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n'
-      + '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n'
-      + `/CMapName /RhwpT${fi} def\n/CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n`;
-    for (let s = 0; s < n; s += 100) {
-      const part = chars.slice(s, s + 100);
-      cmap += `${part.length} beginbfchar\n`;
-      part.forEach((ch, j) => { cmap += `<${(s + j).toString(16).padStart(2, '0')}> <${utf16Hex(ch)}>\n`; });
-      cmap += 'endbfchar\n';
-    }
-    cmap += 'endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n';
-    const cmapId = pdf.reserve();
-    const cmapRaw = enc.encode(cmap);
+  // [iPad fix38] 글자 층 글꼴: 빈 글리프 TrueType(FontFile2) + CIDFontType2 + Type0/Identity-H.
+  if (textFontUsed) {
+    const ttf = buildGlyphlessTtf();
+    const ttfId = pdf.reserve();
+    const ttfPacked = await deflate(ttf);
+    pdf.stream(ttfId, `${ttfPacked ? ' /Filter /FlateDecode' : ''} /Length1 ${ttf.length}`, ttfPacked ?? ttf);
+    const descId = pdf.reserve();
+    pdf.obj(descId, `<< /Type /FontDescriptor /FontName /${GLYPHLESS_FONT_NAME} /Flags 5 /FontBBox [0 -200 1000 800] `
+      + `/ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 /FontFile2 ${ttfId} 0 R >>`);
+    const gidMap = cidToGidMapAllToGlyph1();
+    const gidMapId = pdf.reserve();
+    const gidPacked = await deflate(gidMap);
+    pdf.stream(gidMapId, gidPacked ? ' /Filter /FlateDecode' : '', gidPacked ?? gidMap);
+    const cidFontId = pdf.reserve();
+    pdf.obj(cidFontId, `<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${GLYPHLESS_FONT_NAME} `
+      + `/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> `
+      + `/FontDescriptor ${descId} 0 R /DW 1000 /CIDToGIDMap ${gidMapId} 0 R >>`);
+    const cmapRaw = enc.encode(identityToUnicodeCMap());
     const cmapPacked = await deflate(cmapRaw);
+    const cmapId = pdf.reserve();
     pdf.stream(cmapId, cmapPacked ? ' /Filter /FlateDecode' : '', cmapPacked ?? cmapRaw);
-    pdf.obj(fontIds[fi], `<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] `
-      + `/CharProcs << ${procs} >> /Encoding << /Type /Encoding /Differences [0 ${diffs}] >> `
-      + `/FirstChar 0 /LastChar ${Math.max(0, n - 1)} /Widths [${Array(n).fill(1000).join(' ')}] `
-      + `/Resources << >> /ToUnicode ${cmapId} 0 R >>`);
+    pdf.obj(textFontId, `<< /Type /Font /Subtype /Type0 /BaseFont /${GLYPHLESS_FONT_NAME} /Encoding /Identity-H `
+      + `/DescendantFonts [${cidFontId} 0 R] /ToUnicode ${cmapId} 0 R >>`);
+  } else {
+    pdf.obj(textFontId, '<< >>');
   }
 
   pdf.obj(pagesId, `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`);
-  pdf.obj(catalogId, `<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
+  // [iPad fix38] 문서 언어를 한국어로 적어, 「말하기」가 한국어 목소리로 읽게 한다.
+  pdf.obj(catalogId, `<< /Type /Catalog /Pages ${pagesId} 0 R /Lang (ko-KR) /ViewerPreferences << /DisplayDocTitle true >> >>`);
   const fileName = pdfFileNameFor(wasm.fileName);
   const now = pdfDate(new Date());
   pdf.obj(infoId, `<< /Title ${pdfString(fileName.replace(/\.pdf$/i, ''))} /Producer ${pdfString('rhwp (iPad 수정판)')} /CreationDate (${now}) /ModDate (${now}) >>`);

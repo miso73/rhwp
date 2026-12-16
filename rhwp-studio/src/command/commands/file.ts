@@ -1186,7 +1186,9 @@ async function runPdfExport(services: CommandServices, purpose: 'save' | 'print'
       const shareBtn = mkBtn(purpose === 'print' ? '인쇄하기' : '공유 · 파일에 저장', true);
       shareBtn.addEventListener('click', async () => {
         try {
-          await nav.share({ files: [file], title: result.fileName });
+          // [iPad fix38] 제목·글을 함께 넘기면 iPadOS 「파일에 저장」이 그 제목을 담은
+          // 「텍스트」 파일을 PDF 옆에 따로 만든다. 파일만 넘긴다(파일 이름은 그대로 남는다).
+          await nav.share({ files: [file] });
           close();
         } catch (err) {
           // 사용자가 공유 시트를 닫으면 AbortError — 창은 그대로 두어 다시 고를 수 있게 한다.
