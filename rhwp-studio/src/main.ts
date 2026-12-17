@@ -4,7 +4,7 @@ import { installIosTouchBridge } from '@/engine/ios-touch-bridge';
 import { installIosFocusKeeper } from '@/engine/ios-focus-keeper';
 import { installIosCursorPad } from '@/view/ios-cursor-pad';
 import { installIosFontOffline } from '@/view/ios-font-offline';
-import { installUserFonts, pickFontFiles } from '@/view/user-fonts';
+import { installUserFonts, pickFontFiles, describeUserFonts } from '@/view/user-fonts';
 import { installMacros } from '@/macro/macro-ui';
 import { installIosClipboardKeys } from '@/engine/ios-clipboard-keys';
 import { createPaneSidePanelView, setAiOpener, installReferencePane, refitEditorBody, holdBodyFit } from '@/view/reference-pane';
@@ -1296,6 +1296,20 @@ function setupZoomControls(): void {
         });
       });
       dropdown.appendChild(item);
+      // [iPad fix43] 내 글꼴이 어떤 이름으로 등록됐는지 보여 준다(문서 글꼴 이름과 맞는지 확인용).
+      const listItem = document.createElement('div');
+      listItem.className = 'md-item';
+      listItem.id = 'rhwp-user-font-list-item';
+      listItem.innerHTML = '<span class="md-icon"></span><span class="md-label">내 글꼴 목록 보기…</span>';
+      listItem.addEventListener('click', () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        const fonts = describeUserFonts();
+        const lines = fonts.length
+          ? fonts.map((f) => `${f.registered ? '✓' : '✗ 등록 안 됨'} ${f.name}${f.fileName ? ` (${f.fileName})` : ''}\n   부르는 이름: ${f.names.join(', ')}`)
+          : ['등록한 내 글꼴이 없습니다.'];
+        showMacroToast({ message: lines.join('\n'), durationMs: 15000 });
+      });
+      dropdown.appendChild(listItem);
     }
   }
   // [#9804 후속] 두 문서 나란히 — 오른쪽 참고 창.

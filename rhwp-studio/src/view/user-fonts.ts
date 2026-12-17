@@ -11,7 +11,7 @@
  *    "도구 > 내 글꼴 추가"로 불러온다. 파일은 이 기기의 앱 저장소에만 남고 어디에도 올라가지 않는다.
  *    글꼴 이름은 파일 안의 이름표(name 테이블)에서 한글·영문 이름을 모두 읽어 등록한다.
  */
-import { registerLoadedLocalFontFace, unregisterLoadedLocalFontFace } from '@/core/font-loader';
+import { registerLoadedLocalFontFace, unregisterLoadedLocalFontFace } from '../core/font-loader.ts';
 
 const CACHE = 'rhwp-user-fonts';
 const META_KEY = 'rhwp-user-fonts';
@@ -67,6 +67,13 @@ export function getUserFontNames(): string[] {
     if (registered.has(meta.id)) names.push(meta.names[0]);
   }
   return names;
+}
+
+/** [fix43] 내 글꼴 상태(목록 보기용): 대표 이름, 등록한 이름들, 등록 여부. */
+export function describeUserFonts(): { name: string; names: string[]; source: 'noonnu' | 'file'; registered: boolean; fileName?: string }[] {
+  return loadMeta().map((meta) => ({
+    name: meta.names[0], names: meta.names, source: meta.source, registered: registered.has(meta.id), fileName: meta.fileName,
+  }));
 }
 
 export function getUserFonts(): UserFontMeta[] {
@@ -163,7 +170,14 @@ async function restoreFiles(): Promise<number> {
   for (const meta of loadMeta()) {
     if (meta.source !== 'file' || registered.has(meta.id)) continue;
     const bytes = await readBytes(meta.id);
-    if (bytes && await registerBytes(meta, bytes)) added++;
+    if (!bytes) continue;
+    // [fix43] 이름 읽기를 고쳤으니 저장해 둔 파일에서 이름을 다시 읽어 보탠다(다시 넣지 않아도 되게).
+    const names = fontAliasNames([...readFontNames(bytes), ...meta.names], meta.fileName);
+    if (names.join("\n") !== meta.names.join("\n")) {
+      meta.names = names;
+      upsertMeta(meta);
+    }
+    if (await registerBytes(meta, bytes)) added++;
   }
   return added;
 }
@@ -174,6 +188,29 @@ function utf16be(view: DataView, off: number, len: number): string {
   let s = '';
   for (let i = 0; i + 1 < len; i += 2) s += String.fromCharCode(view.getUint16(off + i));
   return s;
+}
+
+/**
+ * [iPad fix43] 옛 한글 글꼴(양재·한양 등 1990년대 TrueType)은 한글 이름을 유니코드가 아니라
+ * 완성형(KS C 5601, EUC-KR)으로 적어 둔다: Windows 완성형(3,5)·Mac 한국어(1,3). 예전에는 이
+ * 이름을 읽지 못해 영문 이름으로만 등록했고, 문서가 '양재소슬체S'라고 부르면 찾지 못했다.
+ * 바이트 그대로와 16비트 단위(0x00XX = 영문 한 바이트) 두 가지로 풀어 깨진 글자가 적은 쪽을 쓴다.
+ */
+function eucKr(view: DataView, off: number, len: number): string {
+  let decoder: TextDecoder;
+  try { decoder = new TextDecoder('euc-kr'); } catch { return ''; }
+  const raw = new Uint8Array(view.buffer, view.byteOffset + off, len);
+  const packed: number[] = [];
+  for (let i = 0; i + 1 < len; i += 2) {
+    const hi = raw[i];
+    const lo = raw[i + 1];
+    if (hi === 0) packed.push(lo); else packed.push(hi, lo);
+  }
+  const candidates = [decoder.decode(raw), decoder.decode(new Uint8Array(packed))]
+    .map((text) => text.replace(/\0/g, '').trim());
+  const bad = (text: string) => (text.match(/[\ufffd\u0000-\u001f]/g) ?? []).length;
+  candidates.sort((a, b) => bad(a) - bad(b));
+  return bad(candidates[0]) === 0 ? candidates[0] : '';
 }
 
 function macRoman(view: DataView, off: number, len: number): string {
@@ -206,17 +243,21 @@ export function readFontNames(bytes: ArrayBuffer): string[] {
       for (let i = 0; i < count; i++) {
         const r = nameOff + 6 + i * 12;
         const platform = view.getUint16(r);
+        const encoding = view.getUint16(r + 2);
         const lang = view.getUint16(r + 4);
         const nameId = view.getUint16(r + 6);
         if (nameId !== wanted) continue;
         const len = view.getUint16(r + 8);
         const off = strOff + view.getUint16(r + 10);
         let text = '';
-        if (platform === 3 || platform === 0) text = utf16be(view, off, len);
+        if (platform === 3 && encoding === 5) text = eucKr(view, off, len);
+        else if (platform === 1 && encoding === 3) text = eucKr(view, off, len);
+        else if (platform === 3 || platform === 0) text = utf16be(view, off, len);
         else if (platform === 1 && lang === 0) text = macRoman(view, off, len);
         text = text.replace(/\0/g, '').trim();
-        if (!text) continue;
-        const target = platform === 3 && lang === 0x0412 ? ko : en;
+        if (!text || /[\ufffd]/.test(text)) continue;
+        const hasHangul = /[\u3131-\u318e\uac00-\ud7a3]/.test(text);
+        const target = hasHangul || (platform === 3 && lang === 0x0412) ? ko : en;
         if (!target.includes(text)) target.push(text);
       }
     }
@@ -226,6 +267,27 @@ export function readFontNames(bytes: ArrayBuffer): string[] {
   }
 }
 
+/**
+ * [iPad fix43] 등록할 이름 목록: 이름표의 이름 + 빈칸 없앤 이름 + (사용자 파일이면) 파일 이름.
+ * 한글 문서는 '양재 소슬체S'·'양재소슬체S'처럼 빈칸을 달리 적기도 하고, 이름표를 읽지 못하는
+ * 글꼴도 파일 이름은 대개 글꼴 이름이다.
+ */
+export function fontAliasNames(tableNames: readonly string[], fileName?: string): string[] {
+  const out: string[] = [];
+  const push = (name: string | undefined) => {
+    const v = (name ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+    if (v && !out.some((x) => x.toLowerCase() === v.toLowerCase())) out.push(v);
+  };
+  for (const name of tableNames) push(name);
+  for (const name of tableNames) push(name.replace(/\s+/g, ''));
+  if (fileName) {
+    const stem = fileName.replace(/\.[^.]+$/, '');
+    push(stem);
+    push(stem.replace(/\s+/g, ''));
+  }
+  return out;
+}
+
 /** 고른 글꼴 파일들을 저장·등록한다. 등록한 대표 이름 목록을 돌려준다. */
 export async function addFontFiles(files: FileList | File[]): Promise<{ added: string[]; failed: string[] }> {
   const added: string[] = [];
@@ -233,8 +295,8 @@ export async function addFontFiles(files: FileList | File[]): Promise<{ added: s
   for (const file of Array.from(files)) {
     try {
       const bytes = await file.arrayBuffer();
-      let names = readFontNames(bytes);
-      if (names.length === 0) names = [file.name.replace(/\.[^.]+$/, '')];
+      const names = fontAliasNames(readFontNames(bytes), file.name);
+      if (names.length === 0) { failed.push(file.name); continue; }
       const id = `file-${names[0]}`;
       const meta: UserFontMeta = { id, names, source: 'file', fileName: file.name };
       registered.delete(id);

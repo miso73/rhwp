@@ -271,6 +271,26 @@ const resettableLocalFaces = new Set<FontFace>();
  */
 const persistentLocalFaces = new Set<FontFace>();
 
+/**
+ * [iPad fix43] 이름에 맞는 실제 로드 face 의 CSS family. 정규화가 같아도 빈칸이 다르면 브라우저는
+ * 다른 이름으로 보므로, 문서 이름 대신 등록한 face 의 이름을 돌려 캔버스가 그 face 를 고르게 한다.
+ */
+export function loadedLocalFontFamilyName(name: string): string | null {
+  const requested = normalizeFontFamily(name);
+  const compact = (v: string) => v.normalize('NFC').replace(/\s+/g, '').toLocaleLowerCase('en-US');
+  const want = compact(name);
+  let loose: string | null = null;
+  for (const face of [...resettableLocalFaces, ...persistentLocalFaces]) {
+    if (face.status !== 'loaded') continue;
+    if (typeof document.fonts.has === 'function' && !document.fonts.has(face)) continue;
+    const family = face.family.replace(/^['"]|['"]$/g, '');
+    if (family === name) return family;
+    if (normalizeFontFamily(family) === requested) return family;
+    if (!loose && compact(family) === want) loose = family;
+  }
+  return loose;
+}
+
 /** 실제 바이트를 로드해 등록한 face다. 이름 probe나 OS 목록과 구분한다. */
 export function hasLoadedLocalFontFamily(name: string): boolean {
   const requested = normalizeFontFamily(name);
