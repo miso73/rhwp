@@ -4,7 +4,7 @@ import { installIosTouchBridge } from '@/engine/ios-touch-bridge';
 import { installIosFocusKeeper } from '@/engine/ios-focus-keeper';
 import { installIosCursorPad } from '@/view/ios-cursor-pad';
 import { installIosFontOffline } from '@/view/ios-font-offline';
-import { installUserFonts, pickFontFiles, describeUserFonts } from '@/view/user-fonts';
+import { installUserFonts, pickFontFiles, describeUserFonts, getMissingUserFontNames } from '@/view/user-fonts';
 import { installMacros } from '@/macro/macro-ui';
 import { installIosClipboardKeys } from '@/engine/ios-clipboard-keys';
 import { createPaneSidePanelView, setAiOpener, installReferencePane, refitEditorBody, holdBodyFit } from '@/view/reference-pane';
@@ -1277,7 +1277,16 @@ function setupZoomControls(): void {
     wasm.refreshLayout();
     eventBus.emit('document-view-changed');
   };
-  void installUserFonts(refreshForUserFonts);
+  void installUserFonts(refreshForUserFonts).then(() => {
+    // [iPad fix45] 이름표만 남고 파일이 지워진 내 글꼴은 다시 넣어야 한다고 알려 준다.
+    const missing = getMissingUserFontNames();
+    if (missing.length) {
+      showMacroToast({
+        message: `내 글꼴 파일이 이 기기에서 지워졌습니다: ${missing.join(', ')}\n「도구 › 내 글꼴 추가」로 한 번만 다시 넣어 주세요. 이제부터는 지워지지 않게 보관합니다.`,
+        durationMs: 12000,
+      });
+    }
+  });
   {
     const dropdown = document.querySelector('.menu-item[data-menu="tool"] .menu-dropdown');
     if (dropdown && !dropdown.querySelector('#rhwp-user-font-item')) {
@@ -1305,7 +1314,7 @@ function setupZoomControls(): void {
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         const fonts = describeUserFonts();
         const lines = fonts.length
-          ? fonts.map((f) => `${f.registered ? '✓' : '✗ 등록 안 됨'} ${f.name}${f.fileName ? ` (${f.fileName})` : ''}${f.rebuilt ? ' — 이 기기에 맞게 다시 만든 글꼴로 사용' : ''}\n   부르는 이름: ${f.names.join(', ')}`)
+          ? fonts.map((f) => `${f.registered ? '✓' : f.missingFile ? '✗ 파일이 지워짐(다시 넣어 주세요)' : '✗ 등록 안 됨'} ${f.name}${f.fileName ? ` (${f.fileName})` : ''}${f.rebuilt ? ' — 이 기기에 맞게 다시 만든 글꼴로 사용' : ''}\n   부르는 이름: ${f.names.join(', ')}`)
           : ['등록한 내 글꼴이 없습니다.'];
         showMacroToast({ message: lines.join('\n'), durationMs: 15000 });
       });

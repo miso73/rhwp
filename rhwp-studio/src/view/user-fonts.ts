@@ -72,11 +72,16 @@ export function getUserFontNames(): string[] {
 }
 
 /** [fix43] 내 글꼴 상태(목록 보기용): 대표 이름, 등록한 이름들, 등록 여부. */
-export function describeUserFonts(): { name: string; names: string[]; source: 'noonnu' | 'file'; registered: boolean; rebuilt: boolean; fileName?: string }[] {
+export function describeUserFonts(): { name: string; names: string[]; source: 'noonnu' | 'file'; registered: boolean; rebuilt: boolean; missingFile: boolean; fileName?: string }[] {
   return loadMeta().map((meta) => ({
     name: meta.names[0], names: meta.names, source: meta.source, registered: registered.has(meta.id),
-    rebuilt: rebuiltIds.has(meta.id), fileName: meta.fileName,
+    rebuilt: rebuiltIds.has(meta.id), missingFile: missingFileIds.has(meta.id), fileName: meta.fileName,
   }));
+}
+
+/** [fix45] 파일이 사라져 다시 넣어야 하는 내 글꼴 이름들. */
+export function getMissingUserFontNames(): string[] {
+  return loadMeta().filter((meta) => missingFileIds.has(meta.id)).map((meta) => meta.names[0]);
 }
 
 export function getUserFonts(): UserFontMeta[] {
@@ -140,9 +145,11 @@ function forceRebuild(): boolean {
 
 async function registerBytes(meta: UserFontMeta, bytes: ArrayBuffer): Promise<boolean> {
   let faces = forceRebuild() && meta.source === 'file' ? [] : await loadFaces(meta.names, bytes);
-  if (meta.source === 'file' && (faces.length === 0 || !faces.some((f) => { document.fonts.add(f); return faceIsEffective(f.family.replace(/^['"]|['"]$/g, '')); }))) {
+  // 확인 전에 먼저 등록해야 화면 글꼴 고르기(캔버스 font 바꿔 쓰기)가 이 이름을 남긴다.
+  for (const face of faces) registerLoadedLocalFontFace(face, false);
+  if (meta.source === 'file' && (faces.length === 0 || !faces.some((f) => faceIsEffective(f.family.replace(/^['"]|['"]$/g, ''))))) {
     // [fix44] 원래 파일을 쓸 수 없으면 깨끗하게 다시 만든 파일로 등록한다(다시 만든 파일은 저장해 둔다).
-    for (const f of faces) document.fonts.delete(f);
+    for (const f of faces) unregisterLoadedLocalFontFace(f);
     try {
       let clean = await readBytes(`${meta.id}#clean`);
       if (!clean) {
@@ -166,18 +173,90 @@ async function registerBytes(meta: UserFontMeta, bytes: ArrayBuffer): Promise<bo
   return true;
 }
 
+/**
+ * [iPad fix45] 글꼴 파일은 IndexedDB 에 저장한다(Cache 저장소는 보조).
+ *
+ * iPad 는 저장 공간이 모자라면 Cache 저장소를 '임시 자료'로 보고 지운다. 글꼴 이름표(localStorage)는
+ * 남고 파일만 사라져, 내 글꼴 목록에는 있는데 '등록 안 됨'이 되고 매번 다시 넣어야 했다. IndexedDB 는
+ * 앱 자료로 보관되며, 처음 저장할 때 지속 저장(navigator.storage.persist)도 요청한다.
+ */
+const IDB_NAME = 'rhwp-user-fonts';
+const IDB_STORE = 'files';
+let idbPromise: Promise<IDBDatabase | null> | null = null;
+
+function openIdb(): Promise<IDBDatabase | null> {
+  if (idbPromise) return idbPromise;
+  idbPromise = new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => { req.result.createObjectStore(IDB_STORE); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch { resolve(null); }
+  });
+  return idbPromise;
+}
+
+async function idbRequest<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest): Promise<T | null> {
+  const db = await openIdb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, mode);
+      const req = run(tx.objectStore(IDB_STORE));
+      let value: T | null = null;
+      req.onsuccess = () => { value = (req.result ?? null) as T | null; };
+      tx.oncomplete = () => resolve(value);
+      tx.onerror = () => resolve(null);
+      tx.onabort = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
+
+let persistAsked = false;
+function askPersistentStorage(): void {
+  if (persistAsked) return;
+  persistAsked = true;
+  try { void navigator.storage?.persist?.(); } catch { /* 무시 */ }
+}
+
 async function storeBytes(id: string, bytes: ArrayBuffer): Promise<void> {
+  askPersistentStorage();
+  await idbRequest('readwrite', (store) => store.put(bytes.slice(0), id));
   if (!('caches' in window)) return;
-  const cache = await caches.open(CACHE);
-  await cache.put(cacheUrl(id), new Response(bytes, { headers: { 'Content-Type': 'font/sfnt' } }));
+  try {
+    const cache = await caches.open(CACHE);
+    await cache.put(cacheUrl(id), new Response(bytes, { headers: { 'Content-Type': 'font/sfnt' } }));
+  } catch { /* IndexedDB 에 있으면 된다 */ }
 }
 
 async function readBytes(id: string): Promise<ArrayBuffer | null> {
+  const stored = await idbRequest<ArrayBuffer>('readonly', (store) => store.get(id));
+  if (stored && stored.byteLength > 0) return stored;
   if (!('caches' in window)) return null;
-  const cache = await caches.open(CACHE);
-  const res = await cache.match(cacheUrl(id));
-  return res ? res.arrayBuffer() : null;
+  try {
+    const cache = await caches.open(CACHE);
+    const res = await cache.match(cacheUrl(id));
+    if (!res) return null;
+    const bytes = await res.arrayBuffer();
+    // 예전 판(Cache 에만 저장)의 글꼴은 IndexedDB 로 옮겨 둔다.
+    await idbRequest('readwrite', (store) => store.put(bytes.slice(0), id));
+    return bytes;
+  } catch {
+    return null;
+  }
 }
+
+async function deleteBytes(id: string): Promise<void> {
+  await idbRequest('readwrite', (store) => store.delete(id));
+  if (!('caches' in window)) return;
+  try { await (await caches.open(CACHE)).delete(cacheUrl(id)); } catch { /* 무시 */ }
+}
+
+/** [fix45] 이름표는 있는데 글꼴 파일이 사라진 내 글꼴(다시 넣어야 함). */
+const missingFileIds = new Set<string>();
 
 /**
  * [iPad fix39] 글꼴 이름으로 내 글꼴 파일 바이트를 찾는다(PDF 에 글꼴을 실을 때 쓴다).
@@ -239,7 +318,8 @@ async function restoreFiles(): Promise<number> {
   for (const meta of loadMeta()) {
     if (meta.source !== 'file' || registered.has(meta.id)) continue;
     const bytes = await readBytes(meta.id);
-    if (!bytes) continue;
+    if (!bytes) { missingFileIds.add(meta.id); continue; }
+    missingFileIds.delete(meta.id);
     // [fix43] 이름 읽기를 고쳤으니 저장해 둔 파일에서 이름을 다시 읽어 보탠다(다시 넣지 않아도 되게).
     const names = fontAliasNames([...readFontNames(bytes), ...meta.names], meta.fileName);
     if (names.join("\n") !== meta.names.join("\n")) {
@@ -369,9 +449,8 @@ export async function addFontFiles(files: FileList | File[]): Promise<{ added: s
       const id = `file-${names[0]}`;
       const meta: UserFontMeta = { id, names, source: 'file', fileName: file.name };
       registered.delete(id);
-      if ('caches' in window) {
-        try { await (await caches.open(CACHE)).delete(cacheUrl(`${id}#clean`)); } catch { /* 무시 */ }
-      }
+      missingFileIds.delete(id);
+      await deleteBytes(`${id}#clean`);
       if (!await registerBytes(meta, bytes)) { failed.push(file.name); continue; }
       await storeBytes(id, bytes);
       upsertMeta(meta);
@@ -388,13 +467,9 @@ export async function removeUserFont(id: string): Promise<void> {
   for (const face of registered.get(id) ?? []) unregisterLoadedLocalFontFace(face);
   registered.delete(id);
   saveMeta(loadMeta().filter(m => m.id !== id));
-  if ('caches' in window) {
-    try {
-      const cache = await caches.open(CACHE);
-      await cache.delete(cacheUrl(id));
-      await cache.delete(cacheUrl(`${id}#clean`));
-    } catch { /* 무시 */ }
-  }
+  missingFileIds.delete(id);
+  await deleteBytes(id);
+  await deleteBytes(`${id}#clean`);
   onChange?.();
 }
 
