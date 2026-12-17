@@ -14,11 +14,12 @@
  */
 import type { CommandServices } from './types';
 import { FONT_RULE_WEBFONT_ENTRIES, normalizeProjectedFontFamily } from '@/core/font-rule-runtime';
-import { getUserFontBytes } from '@/view/user-fonts';
+import { getUserFontBytes, hasUserFontNamed } from '@/view/user-fonts';
 import { PdfBuilder, deflate, canvasToBlob, enc, f, pdfString, pdfDate } from './pdf-export';
 import { buildTrueTypeSubset, type PathCommand } from './pdf-font-subset';
 import { parseCanvasFont, parseCssColor, type ParsedFont } from './pdf-canvas-parse';
 import { woff2ToSfnt } from './woff2-to-sfnt';
+import { segmentByFont, type FontSegment } from './pdf-export-vector-segment';
 
 const RENDER_SCALE = 2.5; // 96dpi × 2.5 = 240dpi
 const PX_TO_PT = 72 / 96;
@@ -35,6 +36,7 @@ export interface PdfExportResult {
   /** 글자를 벡터로 쓴 개수와 쪽 그림에 남긴 개수(진단용). */
   vectorRuns?: number;
   rasterRuns?: number;
+  substitutedFonts?: string[];
 }
 
 type Mat = [number, number, number, number, number, number];
@@ -76,6 +78,8 @@ interface FontkitFont {
   ascent: number;
   descent: number;
   postscriptName?: string;
+  familyName?: string;
+  fullName?: string;
   ['OS/2']?: { usWeightClass?: number };
   hasGlyphForCodePoint(cp: number): boolean;
   getGlyph(id: number): FkGlyph;
@@ -102,6 +106,15 @@ interface LoadedFont {
 
 type FontkitModule = { create(buf: Uint8Array): FontkitFont };
 
+/**
+ * [iPad fix41] 화면 엔진은 문서가 TrueType 이라고 적은 글꼴을 `__rhwp_ttf__이름`, 제목용 굵은 글꼴을
+ * `__rhwp_intrinsic__이름` 같은 내부 별칭으로 맨 앞에 둔다. 이 별칭 뒤에서 원래 이름이 빠지는 경우가
+ * 있어(내 글꼴 '양재소슬체S' 등), 별칭을 원래 이름으로 되돌려 글꼴 파일을 찾는다.
+ */
+export function realFamilyName(family: string): string {
+  return family.replace(/^__rhwp_(?:ttf|intrinsic)__/, '');
+}
+
 class FontSupply {
   private byKey = new Map<string, Promise<LoadedFont | null>>();
   private userByFamily = new Map<string, Promise<LoadedFont | null>>();
@@ -117,7 +130,7 @@ class FontSupply {
     }
   }
 
-  private load(key: string, getBytes: () => Promise<ArrayBuffer | null>): Promise<LoadedFont | null> {
+  private load(key: string, getBytes: () => Promise<ArrayBuffer | null>, family?: string): Promise<LoadedFont | null> {
     let p = this.byKey.get(key);
     if (!p) {
       p = (async () => {
@@ -129,8 +142,15 @@ class FontSupply {
             // 'wOF2': Brotli 만 fontkit 에 맡기고 평범한 글꼴로 되살린다(메모리 절약).
             bytes = woff2ToSfnt(this.fontkit.create(bytes) as unknown as Parameters<typeof woff2ToSfnt>[0]);
           }
-          const fk = this.fontkit.create(bytes);
-          if (!fk || typeof fk.hasGlyphForCodePoint !== 'function') return null; // 글꼴 모음(TTC) 등
+          let fk = this.fontkit.create(bytes);
+          // [fix41] 글꼴 모음(TTC)은 이름이 맞는 글꼴, 없으면 첫 글꼴을 쓴다.
+          const fonts = (fk as unknown as { fonts?: FontkitFont[] })?.fonts;
+          if (fk && typeof fk.hasGlyphForCodePoint !== 'function' && Array.isArray(fonts) && fonts.length) {
+            const want = (family ?? '').replace(/\s+/g, '').toLowerCase();
+            fk = fonts.find((x) => [x.familyName, x.fullName, x.postscriptName]
+              .some((n) => typeof n === 'string' && n.replace(/\s+/g, '').toLowerCase() === want)) ?? fonts[0];
+          }
+          if (!fk || typeof fk.hasGlyphForCodePoint !== 'function') return null;
           const weightClass = fk['OS/2']?.usWeightClass ?? 400;
           return { key, fk, weightClass, subset: null, layouts: new Map() };
         } catch (e) {
@@ -160,16 +180,18 @@ class FontSupply {
 
   /** 앱이 이 이름의 글꼴 파일을 알고 있는가(내 글꼴 또는 웹 글꼴 목록). */
   knows(family: string): boolean {
-    return this.entriesByFamily.has(normalizeProjectedFontFamily(family));
+    const real = realFamilyName(family);
+    return this.entriesByFamily.has(normalizeProjectedFontFamily(real)) || hasUserFontNamed(real);
   }
 
   /** 글꼴 이름 하나에 해당하는 후보 글꼴들(내 글꼴 먼저, 그다음 앱 웹 글꼴). */
-  async candidates(family: string): Promise<LoadedFont[]> {
+  async candidates(rawFamily: string): Promise<LoadedFont[]> {
     const out: LoadedFont[] = [];
+    const family = realFamilyName(rawFamily);
     const k = normalizeProjectedFontFamily(family);
     let user = this.userByFamily.get(k);
     if (!user) {
-      user = this.load(`user:${k}`, () => getUserFontBytes(family));
+      user = this.load(`user:${k}`, () => getUserFontBytes(family), family);
       this.userByFamily.set(k, user);
     }
     const u = await user;
@@ -326,28 +348,40 @@ export async function woffToSfnt(woff: Uint8Array): Promise<Uint8Array> {
   return out;
 }
 
-function coversText(fk: FontkitFont, text: string): boolean {
-  for (const ch of text) {
-    const cp = ch.codePointAt(0) ?? 0;
-    if (cp <= 0x20 || cp === 0xa0 || cp === 0x3000 || (cp >= 0x200b && cp <= 0x200f) || cp === 0xfeff) continue;
-    if (!fk.hasGlyphForCodePoint(cp)) return false;
-  }
-  return true;
+/** 캔버스 font 문자열 하나에 대해 쓸 수 있는 글꼴들(이름 순서대로). */
+interface FontChain {
+  fonts: LoadedFont[];
+  knownButMissing: boolean;
+  /** 문서가 지정한 첫 글꼴 이름과, 그 글꼴 파일을 PDF 에 실을 수 없었는지. */
+  primary: string;
+  primaryMissing: boolean;
 }
 
-async function chooseFont(supply: FontSupply, pf: ParsedFont, text: string): Promise<LoadedFont | null> {
+const GENERIC_FAMILIES = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif', 'ui-monospace']);
+
+async function fontChainFor(supply: FontSupply, pf: ParsedFont): Promise<FontChain> {
+  const fonts: LoadedFont[] = [];
   let knownButMissing = false;
+  let primary = '';
+  let primaryMissing = false;
   for (const fam of pf.families) {
     const list = await supply.candidates(fam);
-    for (const lf of list) {
-      if (coversText(lf.fk, text)) return lf;
-    }
+    for (const lf of list) if (!fonts.includes(lf)) fonts.push(lf);
     if (list.length === 0 && supply.knows(fam)) knownButMissing = true;
+    const real = realFamilyName(fam);
+    if (!primary && !GENERIC_FAMILIES.has(real.toLowerCase())) { primary = real; primaryMissing = list.length === 0; }
+    else if (primary && real === primary && list.length) primaryMissing = false;
   }
+  return { fonts, knownButMissing, primary, primaryMissing };
+}
+
+async function chooseFonts(supply: FontSupply, chain: FontChain, text: string): Promise<FontSegment<LoadedFont>[] | null> {
+  const has = (lf: LoadedFont, cp: number) => lf.fk.hasGlyphForCodePoint(cp);
+  const first = segmentByFont(text, chain.fonts, has, null);
+  if (first) return first;
   // 화면이 쓴 글꼴 파일을 못 받았으면(오프라인 등) 다른 글꼴로 바꿔 쓰지 않고 쪽 그림에 남긴다.
-  if (knownButMissing) return null;
-  const fb = await supply.fallback();
-  return fb && coversText(fb.fk, text) ? fb : null;
+  if (chain.knownButMissing) return null;
+  return segmentByFont(text, chain.fonts, has, await supply.fallback());
 }
 
 // ── 쪽 하나 그리기와 글자 받아 적기 ──
@@ -503,7 +537,9 @@ export async function buildVectorTextPdf(
 
   let vectorRuns = 0;
   let rasterRuns = 0;
-  const chosen = new Map<string, LoadedFont | null>();
+  const chosen = new Map<string, FontSegment<LoadedFont>[] | null>();
+  const chains = new Map<string, FontChain>();
+  const substituted = new Set<string>();
   let src: HTMLCanvasElement | null = null;
 
   setMarks(false, false, false);
@@ -542,35 +578,46 @@ export async function buildVectorTextPdf(
       const scale = W / info.width;
 
       // 2) 글자마다 글꼴을 정하고, 못 쓰는 글자는 쪽 그림에 그린다
+      interface PlannedSeg { lf: LoadedFont; lay: ReturnType<FontkitFont['layout']> }
       interface Planned {
-        run: TextRun; pf: ParsedFont; lf: LoadedFont;
+        run: TextRun; pf: ParsedFont;
         color: { r: number; g: number; b: number; a: number };
-        lay: ReturnType<FontkitFont['layout']>;
+        segs: PlannedSeg[];
       }
       const planned: Planned[] = [];
       for (const run of runs) {
         if (!run.text || !run.text.trim()) continue;
         const pf = parseCanvasFont(run.font);
         const color = parseCssColor(run.kind === 'fill' ? run.fill : run.stroke);
-        let lf: LoadedFont | null = null;
+        let segs: PlannedSeg[] | null = null;
         if (pf && color) {
           const ck = `${run.font}\u0000${run.text}`;
-          if (chosen.has(ck)) lf = chosen.get(ck) ?? null;
-          else { lf = await chooseFont(supply, pf, run.text); chosen.set(ck, lf); }
-        }
-        let lay: Planned['lay'] | null = null;
-        if (lf) {
-          if (lf.layouts.has(run.text)) lay = lf.layouts.get(run.text) ?? null;
-          else {
-            try {
-              lay = lf.fk.layout(run.text);
-              // 배치 결과에 빈 글리프(.notdef)가 끼면 벡터로 쓰지 않는다.
-              if (!lay.glyphs.length || lay.glyphs.some((g) => g.id === 0 && (g.codePoints ?? []).some((c) => c > 0x20))) lay = null;
-            } catch { lay = null; }
-            lf.layouts.set(run.text, lay);
+          let choice = chosen.get(ck);
+          if (choice === undefined) {
+            let chain = chains.get(run.font);
+            if (!chain) { chain = await fontChainFor(supply, pf); chains.set(run.font, chain); }
+            choice = await chooseFonts(supply, chain, run.text);
+            chosen.set(ck, choice);
+            if (choice && chain.primaryMissing && chain.primary) substituted.add(chain.primary);
+          }
+          if (choice) {
+            segs = [];
+            for (const seg of choice) {
+              let lay = seg.font.layouts.get(seg.text);
+              if (lay === undefined) {
+                try {
+                  lay = seg.font.fk.layout(seg.text);
+                  // 배치 결과에 빈 글리프(.notdef)가 끼면 벡터로 쓰지 않는다.
+                  if (!lay.glyphs.length || lay.glyphs.some((g) => g.id === 0 && (g.codePoints ?? []).some((c) => c > 0x20))) lay = null;
+                } catch { lay = null; }
+                seg.font.layouts.set(seg.text, lay);
+              }
+              if (!lay) { segs = null; break; }
+              segs.push({ lf: seg.font, lay });
+            }
           }
         }
-        if (pf && color && lf && lay) planned.push({ run, pf, lf, color, lay });
+        if (pf && color && segs && segs.length) planned.push({ run, pf, color, segs });
         else { replayOnCanvas(sctx, run); rasterRuns++; }
       }
 
@@ -601,36 +648,40 @@ export async function buildVectorTextPdf(
       const pageGs = new Map<string, number>();
       const ts = { gs: '', color: '', lw: '', tf: '', mode: -1, tc: '' };
       let text = '';
-      for (const { run, pf, lf, color, lay } of planned) {
+      for (const { run, pf, color, segs } of planned) {
         const alpha = Math.max(0, Math.min(1, run.alpha * color.a));
         if (alpha <= 0) continue;
-        const st = supply.subsetFor(lf);
-        const fk = lf.fk;
-        const upm = fk.unitsPerEm || 1000;
         const size = pf.sizePx;
-        let width = 0;
-        let spaces = 0;
-        const parts: string[] = [];
-        let hex = '';
-        lay.glyphs.forEach((g, gi) => {
-          const cid = cidFor(st, g);
-          hex += cid.toString(16).padStart(4, '0');
-          const adv = lay.positions[gi]?.xAdvance ?? g.advanceWidth;
-          width += (adv / upm) * size + run.letterSpacing;
-          let adj = -((adv - g.advanceWidth) / upm) * 1000;
-          const isSpace = (g.codePoints ?? []).some((c) => c === 0x20 || c === 0xa0 || c === 0x3000);
-          if (isSpace && run.wordSpacing) { spaces++; adj -= (run.wordSpacing / size) * 1000; }
-          if (Math.abs(adj) > 0.01) { parts.push(`<${hex}>`, f(adj)); hex = ''; }
+        // 조각마다 글리프 문자열과 폭을 만든다(조각은 앞 조각 끝에서 이어 쓴다).
+        const built = segs.map(({ lf, lay }) => {
+          const st = supply.subsetFor(lf);
+          const upm = lf.fk.unitsPerEm || 1000;
+          let width = 0;
+          const parts: string[] = [];
+          let hex = '';
+          lay.glyphs.forEach((g, gi) => {
+            const cid = cidFor(st, g);
+            hex += cid.toString(16).padStart(4, '0');
+            const adv = lay.positions[gi]?.xAdvance ?? g.advanceWidth;
+            width += (adv / upm) * size + run.letterSpacing;
+            let adj = -((adv - g.advanceWidth) / upm) * 1000;
+            const isSpace = (g.codePoints ?? []).some((c) => c === 0x20 || c === 0xa0 || c === 0x3000);
+            if (isSpace && run.wordSpacing) { width += run.wordSpacing; adj -= (run.wordSpacing / size) * 1000; }
+            if (Math.abs(adj) > 0.01) { parts.push(`<${hex}>`, f(adj)); hex = ''; }
+          });
+          if (hex) parts.push(`<${hex}>`);
+          return { lf, st, upm, width, parts };
         });
-        if (hex) parts.push(`<${hex}>`);
-        width += spaces * run.wordSpacing;
+        const width = built.reduce((sum, b) => sum + b.width, 0);
         const rtl = run.direction === 'rtl';
         let dx = 0;
         const a = run.align;
         if (a === 'center') dx = -width / 2;
         else if (a === 'right' || (a === 'end' && !rtl) || (a === 'start' && rtl)) dx = -width;
-        const asc = (fk.ascent / upm) * size;
-        const desc = (fk.descent / upm) * size; // 음수
+        // 기준선은 첫 글꼴(브라우저가 줄 높이에 쓰는 글꼴) 기준
+        const head = built[0];
+        const asc = (head.lf.fk.ascent / head.upm) * size;
+        const desc = (head.lf.fk.descent / head.upm) * size; // 음수
         let dy = 0;
         switch (run.baseline) {
           case 'top': dy = asc; break;
@@ -639,51 +690,55 @@ export async function buildVectorTextPdf(
           case 'bottom': case 'ideographic': dy = desc; break;
           default: dy = 0;
         }
-        let glyph: Mat = [1, 0, 0, -1, run.x + dx, run.y + dy];
-        if (pf.style !== 'normal') glyph = mul(glyph, [1, 0, 0.2, 1, 0, 0]);
-        const tm = mul(F, mul(run.m, glyph));
-        const syntheticBold = pf.weight >= 600 && lf.weightClass < 600;
-        pageFonts.set(st.resName, st.fontRef);
-        // 글자 상태는 바뀔 때만 쓴다(한 쪽 = 글자 객체 하나). 색·gs·w 는 글자 객체 안에서도 쓸 수 있다.
-        let ops = '';
-        const gsKey = alpha < 1 ? alpha.toFixed(3) : '1';
-        if (gsKey !== ts.gs) {
-          let gsName = 'GS1';
-          if (gsKey !== '1') {
-            let gsId = gsIds.get(gsKey);
-            if (gsId === undefined) {
-              gsId = pdf.reserve();
-              pdf.obj(gsId, `<< /Type /ExtGState /ca ${gsKey} /CA ${gsKey} >>`);
-              gsIds.set(gsKey, gsId);
+        let pen = 0;
+        for (const { lf, st, width: segWidth, parts } of built) {
+          let glyph: Mat = [1, 0, 0, -1, run.x + dx + pen, run.y + dy];
+          pen += segWidth;
+          if (pf.style !== 'normal') glyph = mul(glyph, [1, 0, 0.2, 1, 0, 0]);
+          const tm = mul(F, mul(run.m, glyph));
+          const syntheticBold = pf.weight >= 600 && lf.weightClass < 600;
+          pageFonts.set(st.resName, st.fontRef);
+          // 글자 상태는 바뀔 때만 쓴다(한 쪽 = 글자 객체 하나). 색·gs·w 는 글자 객체 안에서도 쓸 수 있다.
+          let ops = '';
+          const gsKey = alpha < 1 ? alpha.toFixed(3) : '1';
+          if (gsKey !== ts.gs) {
+            let gsName = 'GS1';
+            if (gsKey !== '1') {
+              let gsId = gsIds.get(gsKey);
+              if (gsId === undefined) {
+                gsId = pdf.reserve();
+                pdf.obj(gsId, `<< /Type /ExtGState /ca ${gsKey} /CA ${gsKey} >>`);
+                gsIds.set(gsKey, gsId);
+              }
+              gsName = `GS${gsKey.replace('.', '_')}`;
+              pageGs.set(gsName, gsId);
+            } else {
+              let gsId = gsIds.get('1');
+              if (gsId === undefined) {
+                gsId = pdf.reserve();
+                pdf.obj(gsId, '<< /Type /ExtGState /ca 1 /CA 1 >>');
+                gsIds.set('1', gsId);
+              }
+              pageGs.set(gsName, gsId);
             }
-            gsName = `GS${gsKey.replace('.', '_')}`;
-            pageGs.set(gsName, gsId);
-          } else {
-            let gsId = gsIds.get('1');
-            if (gsId === undefined) {
-              gsId = pdf.reserve();
-              pdf.obj(gsId, '<< /Type /ExtGState /ca 1 /CA 1 >>');
-              gsIds.set('1', gsId);
-            }
-            pageGs.set(gsName, gsId);
+            ops += `/${gsName} gs `;
+            ts.gs = gsKey;
           }
-          ops += `/${gsName} gs `;
-          ts.gs = gsKey;
+          const col = `${f(color.r)} ${f(color.g)} ${f(color.b)}`;
+          if (col !== ts.color) { ops += `${col} rg ${col} RG `; ts.color = col; }
+          let mode = 0;
+          let lw = ts.lw;
+          if (run.kind === 'stroke') { mode = 1; lw = f(run.lineWidth || 1); }
+          else if (syntheticBold) { mode = 2; lw = f(size * 0.03); }
+          if (mode !== 0 && lw !== ts.lw) { ops += `${lw} w `; ts.lw = lw; }
+          const tf = `/${st.resName} ${f(size)}`;
+          if (tf !== ts.tf) { ops += `${tf} Tf `; ts.tf = tf; }
+          if (mode !== ts.mode) { ops += `${mode} Tr `; ts.mode = mode; }
+          const tc = f(run.letterSpacing);
+          if (tc !== ts.tc) { ops += `${tc} Tc `; ts.tc = tc; }
+          const shown = parts.length === 1 ? `${parts[0]} Tj` : `[${parts.join(' ')}] TJ`;
+          text += `${ops}${tm.map(f).join(' ')} Tm ${shown}\n`;
         }
-        const col = `${f(color.r)} ${f(color.g)} ${f(color.b)}`;
-        if (col !== ts.color) { ops += `${col} rg ${col} RG `; ts.color = col; }
-        let mode = 0;
-        let lw = ts.lw;
-        if (run.kind === 'stroke') { mode = 1; lw = f(run.lineWidth || 1); }
-        else if (syntheticBold) { mode = 2; lw = f(size * 0.03); }
-        if (mode !== 0 && lw !== ts.lw) { ops += `${lw} w `; ts.lw = lw; }
-        const tf = `/${st.resName} ${f(size)}`;
-        if (tf !== ts.tf) { ops += `${tf} Tf `; ts.tf = tf; }
-        if (mode !== ts.mode) { ops += `${mode} Tr `; ts.mode = mode; }
-        const tc = f(run.letterSpacing);
-        if (tc !== ts.tc) { ops += `${tc} Tc `; ts.tc = tc; }
-        const shown = parts.length === 1 ? `${parts[0]} Tj` : `[${parts.join(' ')}] TJ`;
-        text += `${ops}${tm.map(f).join(' ')} Tm ${shown}\n`;
         vectorRuns++;
       }
 
@@ -711,5 +766,5 @@ export async function buildVectorTextPdf(
   const fileName = pdfFileNameFor(wasm.fileName);
   const now = pdfDate(new Date());
   pdf.obj(infoId, `<< /Title ${pdfString(fileName.replace(/\.pdf$/i, ''))} /Producer ${pdfString('rhwp (iPad 수정판)')} /CreationDate (${now}) /ModDate (${now}) >>`);
-  return { blob: pdf.finish(catalogId, infoId), fileName, pageCount, vectorRuns, rasterRuns };
+  return { blob: pdf.finish(catalogId, infoId), fileName, pageCount, vectorRuns, rasterRuns, substitutedFonts: [...substituted] };
 }

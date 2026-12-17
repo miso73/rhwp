@@ -29,6 +29,8 @@ export interface PdfExportResult {
   blob: Blob;
   fileName: string;
   pageCount: number;
+  /** [fix41] 글꼴 파일을 실을 수 없어 비슷한 글꼴로 바꿔 담은 글꼴 이름들. */
+  substitutedFonts?: string[];
 }
 
 type Mat = [number, number, number, number, number, number];

@@ -1168,6 +1168,14 @@ async function runPdfExport(services: CommandServices, purpose: 'save' | 'print'
     line2.style.cssText = 'font-size:13px;opacity:.75;margin-top:4px;word-break:break-all;';
     line2.textContent = result.fileName;
     msg.append(line1, line2);
+    if (result.substitutedFonts?.length) {
+      // [fix41] 파일을 실을 수 없던 글꼴을 알려 준다(내 글꼴로 넣으면 그대로 담긴다).
+      const line3 = document.createElement('div');
+      line3.style.cssText = 'font-size:13px;opacity:.85;margin-top:8px;';
+      line3.textContent = `글꼴 파일이 없어 비슷한 글꼴로 담은 글꼴: ${result.substitutedFonts.join(', ')}`
+        + ' — 「도구 › 내 글꼴 추가」로 글꼴 파일을 넣으면 그 글꼴 그대로 담깁니다.';
+      msg.append(line3);
+    }
     bar.remove();
     btns.innerHTML = '';
     const file = new File([result.blob], result.fileName, { type: 'application/pdf' });

@@ -34,7 +34,7 @@ const NOONNU_PRESETS: { id: string; names: string[]; url: string }[] = [
   },
   {
     id: 'noonnu-gyeonggi-title-medium',
-    names: ['경기천년제목 Medium', '경기천년제목M', '경기천년제목 M', 'GyeonggiTitleM', 'Gyeonggi Title Medium'],
+    names: ['경기천년제목 Medium', '경기천년제목Medium', '경기천년제목M', '경기천년제목 M', 'GyeonggiTitleM', 'Gyeonggi Title Medium'],
     url: 'https://cdn.jsdelivr.net/gh/projectnoonnu/2410-3@1.0/Title_Medium.woff',
   },
 ];
@@ -107,8 +107,15 @@ async function readBytes(id: string): Promise<ArrayBuffer | null> {
  * [iPad fix39] 글꼴 이름으로 내 글꼴 파일 바이트를 찾는다(PDF 에 글꼴을 실을 때 쓴다).
  * 등록한 이름 가운데 하나와 같으면(대소문자·빈칸 무시) 그 파일을 돌려준다.
  */
+export function hasUserFontNamed(family: string): boolean {
+  const norm = (v: string) => v.normalize('NFC').replace(/^['"]|['"]$/g, '').replace(/\s+/g, '').toLowerCase();
+  const want = norm(family);
+  return loadMeta().some((meta) => meta.names.some((n) => norm(n) === want));
+}
+
 export async function getUserFontBytes(family: string): Promise<ArrayBuffer | null> {
-  const norm = (v: string) => v.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+  // [fix41] 문서·화면은 '경기천년제목 Medium'·'경기천년제목Medium'처럼 빈칸을 달리 쓰기도 한다.
+  const norm = (v: string) => v.normalize('NFC').replace(/^['"]|['"]$/g, '').replace(/\s+/g, '').toLowerCase();
   const want = norm(family);
   for (const meta of loadMeta()) {
     if (!meta.names.some((n) => norm(n) === want)) continue;

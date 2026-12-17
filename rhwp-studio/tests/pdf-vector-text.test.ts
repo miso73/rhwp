@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseCanvasFont, parseCssColor } from '../src/command/pdf-canvas-parse.ts';
 import { buildTrueTypeSubset } from '../src/command/pdf-font-subset.ts';
+import { segmentByFont } from '../src/command/pdf-export-vector-segment.ts';
 
 test('캔버스 font 문자열을 나눈다', () => {
   assert.deepEqual(parseCanvasFont('bold 13.3333px "함초롬바탕", serif'),
@@ -44,4 +45,20 @@ test('부분 글꼴: 2차·3차 곡선 윤곽을 TrueType 으로 쓰고 검사�
   let sum = 0;
   for (let i = 0; i < padded.length; i += 4) sum = (sum + u32(padded, i)) >>> 0;
   assert.equal(sum, 0xb1b0afba);
+});
+
+// [iPad fix41] 글자마다 글꼴 고르기: 제목용 글꼴에 없는 글자만 다음 글꼴로 넘긴다.
+
+test('글꼴에 없는 글자만 다음 글꼴로 넘긴다', () => {
+  const title = new Set([...'가나다라 '].map((c) => c.codePointAt(0)!));
+  const all = { name: 'noto' };
+  const t = { name: 'title' };
+  const has = (font: { name: string }, cp: number) => font === all || title.has(cp);
+  const segs = segmentByFont('가나 ①다라·', [t, all], has, null);
+  assert.deepEqual(segs?.map((s) => [s.font.name, s.text]), [['title', '가나 '], ['noto', '①'], ['title', '다라'], ['noto', '·']]);
+  // 앞쪽 빈칸은 첫 글자의 글꼴을 따른다
+  assert.deepEqual(segmentByFont('  가', [t], has, null)?.map((s) => s.text), ['  가']);
+  // 아무 글꼴에도 없으면 null, 대체 글꼴이 있으면 그것으로
+  assert.equal(segmentByFont('가①', [t], has, null), null);
+  assert.deepEqual(segmentByFont('가①', [t], has, all)?.map((s) => s.font.name), ['title', 'noto']);
 });
