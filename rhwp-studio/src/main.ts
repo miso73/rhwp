@@ -1305,7 +1305,7 @@ function setupZoomControls(): void {
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         const fonts = describeUserFonts();
         const lines = fonts.length
-          ? fonts.map((f) => `${f.registered ? '✓' : '✗ 등록 안 됨'} ${f.name}${f.fileName ? ` (${f.fileName})` : ''}\n   부르는 이름: ${f.names.join(', ')}`)
+          ? fonts.map((f) => `${f.registered ? '✓' : '✗ 등록 안 됨'} ${f.name}${f.fileName ? ` (${f.fileName})` : ''}${f.rebuilt ? ' — 이 기기에 맞게 다시 만든 글꼴로 사용' : ''}\n   부르는 이름: ${f.names.join(', ')}`)
           : ['등록한 내 글꼴이 없습니다.'];
         showMacroToast({ message: lines.join('\n'), durationMs: 15000 });
       });

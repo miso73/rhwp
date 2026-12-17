@@ -62,3 +62,31 @@ test('글꼴에 없는 글자만 다음 글꼴로 넘긴다', () => {
   assert.equal(segmentByFont('가①', [t], has, null), null);
   assert.deepEqual(segmentByFont('가①', [t], has, all)?.map((s) => s.font.name), ['title', 'noto']);
 });
+
+// [iPad fix44] 브라우저용 TrueType: cmap 이 문자 → 글리프를 그대로 잇는다.
+test('cmap 을 넣은 TrueType 은 문자마다 글리프를 고른다', () => {
+  const sq = (x: number) => [
+    { command: 'moveTo', args: [x, 0] }, { command: 'lineTo', args: [x + 100, 0] },
+    { command: 'lineTo', args: [x + 100, 100] }, { command: 'closePath', args: [] },
+  ];
+  const out = buildTrueTypeSubset({
+    name: 'T', unitsPerEm: 1000, ascent: 800, descent: -200,
+    glyphs: [{ commands: [], advance: 500 }, { commands: sq(0), advance: 600 }, { commands: sq(50), advance: 700 }, { commands: sq(10), advance: 800 }],
+    cmap: [[0xac00, 1], [0xac01, 2], [0x41, 3]],
+  });
+  const v = new DataView(out.bytes.buffer, out.bytes.byteOffset, out.bytes.byteLength);
+  const n = v.getUint16(4);
+  let cmapAt = -1;
+  for (let i = 0; i < n; i++) if (v.getUint32(12 + i * 16) === 0x636d6170) cmapAt = v.getUint32(12 + i * 16 + 8);
+  const sub = cmapAt + v.getUint32(cmapAt + 8);
+  const segX2 = v.getUint16(sub + 6);
+  const look = (cp: number) => {
+    for (let i = 0; i < segX2 / 2; i++) {
+      const end = v.getUint16(sub + 14 + i * 2);
+      const start = v.getUint16(sub + 16 + segX2 + i * 2);
+      if (cp <= end) return cp >= start ? (cp + v.getUint16(sub + 16 + segX2 * 2 + i * 2)) & 0xffff : 0;
+    }
+    return 0;
+  };
+  assert.deepEqual([look(0xac00), look(0xac01), look(0x41), look(0x42)], [1, 2, 3, 0]);
+});

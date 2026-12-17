@@ -145,6 +145,30 @@ function encodeGlyph(commands: PathCommand[]): EncodedGlyph {
   return { data: b.done(), xMin, yMin, xMax, yMax, points: pts.length, contours: contours.length };
 }
 
+/** cmap format 4: 코드와 글리프 번호가 함께 1씩 늘어나는 구간마다 한 segment(idDelta). */
+function cmapFormat4(pairs: ReadonlyArray<readonly [number, number]>): Uint8Array {
+  const sorted = [...pairs].filter(([cp, gid]) => cp >= 0 && cp < 0xffff && gid > 0).sort((a, b) => a[0] - b[0]);
+  const segs: Array<[number, number, number]> = []; // start, end, delta
+  for (const [cp, gid] of sorted) {
+    const last = segs[segs.length - 1];
+    if (last && cp === last[1] + 1 && ((gid - cp) & 0xffff) === last[2]) last[1] = cp;
+    else if (!last || cp > last[1]) segs.push([cp, cp, (gid - cp) & 0xffff]);
+  }
+  segs.push([0xffff, 0xffff, 1]);
+  if (16 + segs.length * 8 > 0xffff) throw new Error('cmap 이 너무 큽니다');
+  const segX2 = segs.length * 2;
+  let es = 0;
+  while ((1 << (es + 1)) <= segs.length) es++;
+  const sr = (1 << es) * 2;
+  const b = new Bytes().u16(4).u16(16 + segs.length * 8).u16(0).u16(segX2).u16(sr).u16(es).u16(segX2 - sr);
+  for (const s of segs) b.u16(s[1]);
+  b.u16(0);
+  for (const s of segs) b.u16(s[0]);
+  for (const s of segs) b.u16(s[2]);
+  for (let i = 0; i < segs.length; i++) b.u16(0);
+  return b.done();
+}
+
 export interface SubsetFontInfo {
   bytes: Uint8Array;
   bbox: [number, number, number, number];
@@ -157,6 +181,8 @@ export function buildTrueTypeSubset(opts: {
   ascent: number;
   descent: number;
   glyphs: SubsetGlyphInput[];
+  /** [iPad fix44] 브라우저용으로 쓸 때: 유니코드(BMP) → 글리프 번호. 없으면 빈 cmap(PDF 용). */
+  cmap?: ReadonlyArray<readonly [number, number]>;
 }): SubsetFontInfo {
   const upm = Math.max(16, Math.round(opts.unitsPerEm));
   const enc = opts.glyphs.map((g) => encodeGlyph(g.commands));
@@ -204,10 +230,8 @@ export function buildTrueTypeSubset(opts: {
   tables.hmtx = hmtx.done();
   tables.loca = loca.done();
   tables.glyf = glyf.done();
-  // cmap: PDF 는 CID→GID(항등)로 고르므로 빈 format 4 만 둔다.
-  const fmt4 = new Bytes().u16(4).u16(24).u16(0).u16(2).u16(2).u16(0).u16(0)
-    .u16(0xffff).u16(0).u16(0xffff).i16(1).u16(0).done();
-  tables.cmap = new Bytes().u16(0).u16(1).u16(3).u16(1).u32(12).bytes(fmt4).done();
+  // cmap: PDF 는 CID→GID(항등)로 고르므로 빈 format 4 만 둔다. 브라우저용은 실제 대응표를 쓴다.
+  tables.cmap = new Bytes().u16(0).u16(1).u16(3).u16(1).u32(12).bytes(cmapFormat4(opts.cmap ?? [])).done();
   const psName = opts.name.replace(/[^A-Za-z0-9-]/g, '').slice(0, 60) || 'RhwpSubset';
   const names: Array<[number, string]> = [[1, psName], [2, 'Regular'], [3, psName], [4, psName], [5, 'Version 1.0'], [6, psName]];
   const nameStrings = names.map(([, s]) => utf16be(s));

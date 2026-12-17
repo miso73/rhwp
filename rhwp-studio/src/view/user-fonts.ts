@@ -40,6 +40,8 @@ const NOONNU_PRESETS: { id: string; names: string[]; url: string }[] = [
 ];
 
 const registered = new Map<string, FontFace[]>();
+/** [fix44] 원래 파일 대신 다시 만든 파일로 등록한 글꼴. */
+const rebuiltIds = new Set<string>();
 let onChange: (() => void) | null = null;
 
 function cacheUrl(id: string): string {
@@ -70,9 +72,10 @@ export function getUserFontNames(): string[] {
 }
 
 /** [fix43] 내 글꼴 상태(목록 보기용): 대표 이름, 등록한 이름들, 등록 여부. */
-export function describeUserFonts(): { name: string; names: string[]; source: 'noonnu' | 'file'; registered: boolean; fileName?: string }[] {
+export function describeUserFonts(): { name: string; names: string[]; source: 'noonnu' | 'file'; registered: boolean; rebuilt: boolean; fileName?: string }[] {
   return loadMeta().map((meta) => ({
-    name: meta.names[0], names: meta.names, source: meta.source, registered: registered.has(meta.id), fileName: meta.fileName,
+    name: meta.names[0], names: meta.names, source: meta.source, registered: registered.has(meta.id),
+    rebuilt: rebuiltIds.has(meta.id), fileName: meta.fileName,
   }));
 }
 
@@ -80,19 +83,85 @@ export function getUserFonts(): UserFontMeta[] {
   return loadMeta();
 }
 
-async function registerBytes(meta: UserFontMeta, bytes: ArrayBuffer): Promise<boolean> {
+async function loadFaces(names: readonly string[], bytes: ArrayBuffer): Promise<FontFace[]> {
   const faces: FontFace[] = [];
-  for (const name of meta.names) {
+  for (const name of names) {
     try {
       const face = new FontFace(name, bytes.slice(0));
       await face.load();
-      registerLoadedLocalFontFace(face, false);
       faces.push(face);
     } catch (e) {
       console.warn('[user-fonts] 등록 실패', name, e);
     }
   }
+  return faces;
+}
+
+/**
+ * [iPad fix44] 등록한 face 로 실제 글자가 그려지는지 본다. 같은 글자를 이 글꼴(뒤에 대체 글꼴)과
+ * 대체 글꼴만으로 그려, 두 대체 글꼴 어느 쪽과도 다르면 이 글꼴이 쓰인 것이다. 사파리는 구조가
+ * 어긋난 옛 TrueType 을 오류 없이 '불러온 것'으로 두고도 그릴 때는 대체 글꼴을 쓴다.
+ */
+function faceIsEffective(family: string): boolean {
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 96; canvas.height = 64;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return true;
+    const draw = (font: string, text: string) => {
+      ctx.clearRect(0, 0, 96, 64);
+      ctx.font = font;
+      ctx.fillStyle = '#000';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(text, 4, 50);
+      return ctx.getImageData(0, 0, 96, 64).data;
+    };
+    const same = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
+      for (let i = 3; i < a.length; i += 4) if (a[i] !== b[i]) return false;
+      return true;
+    };
+    const quoted = `"${family.replace(/["\\]/g, '')}"`;
+    for (const text of ['가', 'A']) {
+      const mine = draw(`48px ${quoted}, serif`, text);
+      const serif = draw('48px serif', text);
+      const mine2 = draw(`48px ${quoted}, sans-serif`, text);
+      const sans = draw('48px sans-serif', text);
+      if (!same(mine, serif) && !same(mine2, sans)) return true;
+    }
+    return false;
+  } catch {
+    return true; // 확인할 수 없으면 그대로 쓴다
+  }
+}
+
+function forceRebuild(): boolean {
+  try { return localStorage.getItem('rhwp-user-fonts-force-rebuild') === '1'; } catch { return false; }
+}
+
+async function registerBytes(meta: UserFontMeta, bytes: ArrayBuffer): Promise<boolean> {
+  let faces = forceRebuild() && meta.source === 'file' ? [] : await loadFaces(meta.names, bytes);
+  if (meta.source === 'file' && (faces.length === 0 || !faces.some((f) => { document.fonts.add(f); return faceIsEffective(f.family.replace(/^['"]|['"]$/g, '')); }))) {
+    // [fix44] 원래 파일을 쓸 수 없으면 깨끗하게 다시 만든 파일로 등록한다(다시 만든 파일은 저장해 둔다).
+    for (const f of faces) document.fonts.delete(f);
+    try {
+      let clean = await readBytes(`${meta.id}#clean`);
+      if (!clean) {
+        const { rebuildFontForBrowser } = await import('./user-font-rebuild');
+        clean = await rebuildFontForBrowser(bytes, meta.names[0]);
+        await storeBytes(`${meta.id}#clean`, clean);
+      }
+      const rebuilt = await loadFaces(meta.names, clean);
+      if (rebuilt.length) {
+        console.info('[user-fonts] 다시 만든 글꼴로 등록', meta.names[0]);
+        faces = rebuilt;
+        rebuiltIds.add(meta.id);
+      }
+    } catch (e) {
+      console.warn('[user-fonts] 글꼴 다시 만들기 실패', meta.names[0], e);
+    }
+  }
   if (faces.length === 0) return false;
+  for (const face of faces) registerLoadedLocalFontFace(face, false);
   registered.set(meta.id, faces);
   return true;
 }
@@ -300,6 +369,9 @@ export async function addFontFiles(files: FileList | File[]): Promise<{ added: s
       const id = `file-${names[0]}`;
       const meta: UserFontMeta = { id, names, source: 'file', fileName: file.name };
       registered.delete(id);
+      if ('caches' in window) {
+        try { await (await caches.open(CACHE)).delete(cacheUrl(`${id}#clean`)); } catch { /* 무시 */ }
+      }
       if (!await registerBytes(meta, bytes)) { failed.push(file.name); continue; }
       await storeBytes(id, bytes);
       upsertMeta(meta);
@@ -317,7 +389,11 @@ export async function removeUserFont(id: string): Promise<void> {
   registered.delete(id);
   saveMeta(loadMeta().filter(m => m.id !== id));
   if ('caches' in window) {
-    try { await (await caches.open(CACHE)).delete(cacheUrl(id)); } catch { /* 무시 */ }
+    try {
+      const cache = await caches.open(CACHE);
+      await cache.delete(cacheUrl(id));
+      await cache.delete(cacheUrl(`${id}#clean`));
+    } catch { /* 무시 */ }
   }
   onChange?.();
 }
