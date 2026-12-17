@@ -264,11 +264,17 @@ const OS_FONT_CANDIDATES = [
 const detectedOSFonts = new Set<string>();
 const detectedOSFontFamilies = new Set<string>();
 const resettableLocalFaces = new Set<FontFace>();
+/**
+ * [iPad fix42] 감지 초기화와 상관없이 남는 face(iPad 「내 글꼴」). 0.9.2 부터 화면 글꼴 고르기는
+ * 「실제 바이트를 가진 face」를 resettableLocalFaces 에서만 찾았기 때문에, 내 글꼴로 넣은
+ * 양재소슬체S 등이 글꼴 목록에는 보여도 문서에는 대체 글꼴로 그려졌다.
+ */
+const persistentLocalFaces = new Set<FontFace>();
 
 /** 실제 바이트를 로드해 등록한 face다. 이름 probe나 OS 목록과 구분한다. */
 export function hasLoadedLocalFontFamily(name: string): boolean {
   const requested = normalizeFontFamily(name);
-  return [...resettableLocalFaces].some(face => face.status === 'loaded'
+  return [...resettableLocalFaces, ...persistentLocalFaces].some(face => face.status === 'loaded'
     && normalizeFontFamily(face.family.replace(/^['"]|['"]$/g, '')) === requested
     && (typeof document.fonts.has !== 'function' || document.fonts.has(face)));
 }
@@ -278,9 +284,25 @@ export function registerLoadedLocalFontFace(face: FontFace, resettable = true): 
   if (face.status !== 'loaded') throw new Error('로컬 글꼴 프로그램이 로드되지 않았습니다');
   document.fonts.add(face);
   if (resettable) resettableLocalFaces.add(face);
+  else persistentLocalFaces.add(face);
   const name = face.family.replace(/^['"]|['"]$/g, '');
   detectedOSFonts.add(name);
   detectedOSFontFamilies.add(normalizeFontFamily(name));
+}
+
+/** [iPad fix42] 내 글꼴을 지울 때 등록을 거둔다. */
+export function unregisterLoadedLocalFontFace(face: FontFace): void {
+  document.fonts.delete(face);
+  resettableLocalFaces.delete(face);
+  persistentLocalFaces.delete(face);
+  const name = face.family.replace(/^['"]|['"]$/g, '');
+  const key = normalizeFontFamily(name);
+  const stillLoaded = [...resettableLocalFaces, ...persistentLocalFaces]
+    .some(f => normalizeFontFamily(f.family.replace(/^['"]|['"]$/g, '')) === key);
+  if (!stillLoaded) {
+    detectedOSFonts.delete(name);
+    detectedOSFontFamilies.delete(key);
+  }
 }
 
 /** 사용자가 감지 결과를 초기화하면 이 세션에서 등록한 로컬 face도 해제한다. */

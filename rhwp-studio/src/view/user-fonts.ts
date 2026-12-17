@@ -11,7 +11,7 @@
  *    "도구 > 내 글꼴 추가"로 불러온다. 파일은 이 기기의 앱 저장소에만 남고 어디에도 올라가지 않는다.
  *    글꼴 이름은 파일 안의 이름표(name 테이블)에서 한글·영문 이름을 모두 읽어 등록한다.
  */
-import { registerLoadedLocalFontFace } from '@/core/font-loader';
+import { registerLoadedLocalFontFace, unregisterLoadedLocalFontFace } from '@/core/font-loader';
 
 const CACHE = 'rhwp-user-fonts';
 const META_KEY = 'rhwp-user-fonts';
@@ -251,7 +251,7 @@ export async function addFontFiles(files: FileList | File[]): Promise<{ added: s
 }
 
 export async function removeUserFont(id: string): Promise<void> {
-  for (const face of registered.get(id) ?? []) document.fonts.delete(face);
+  for (const face of registered.get(id) ?? []) unregisterLoadedLocalFontFace(face);
   registered.delete(id);
   saveMeta(loadMeta().filter(m => m.id !== id));
   if ('caches' in window) {
