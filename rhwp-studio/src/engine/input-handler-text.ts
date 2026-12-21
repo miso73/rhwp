@@ -395,6 +395,11 @@ function clearCellBlockLetterImeFollowup(this: any): void {
 }
 
 export function onCompositionStart(this: any): void {
+  // [iPad fix47] iPad 는 입력칸(contentEditable)에 앞 문단 글자를 거울로 깔아 두고, 입력은
+  // 거울과의 차이로만 받는다(아래 onInput 의 iOS 경로). 그런데 iPadOS 가 상황에 따라 조합
+  // 이벤트를 보내면 일반 조합 경로가 거울 글자까지 '조합 중인 글자'로 보고 문서에 거듭 넣어
+  // 오타가 나다가 문서가 불어나 앱이 멈췄다. iPad 에서는 조합 이벤트를 쓰지 않고 차이 경로만 쓴다.
+  if (this._isIOS) return;
   this.compositionBodyLogical = false;
   if (this._cellBlockLetterImeGuard?.consume('compositionstart')) {
     clearCellBlockLetterImeFollowup.call(this);
@@ -477,6 +482,7 @@ function stillAtComposition(ih: any, anchor: DocumentPosition, length: number, t
 }
 
 export function onCompositionEnd(this: any, event?: CompositionEvent): void {
+  if (this._isIOS) return; // [iPad fix47] onCompositionStart 참고
   if (this._cellBlockLetterImeGuard?.consume('compositionend', this.textarea.value)) {
     clearCellBlockLetterImeFollowup.call(this);
     return;

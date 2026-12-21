@@ -995,7 +995,9 @@ export function onClick(this: any, e: MouseEvent): void {
   // 우클릭 → 텍스트 선택 블록 유지 (컨텍스트 메뉴에서 처리)
   if (e.button === 2) {
     e.preventDefault();
-    this.textarea.focus();
+    // [iPad fix47] iPad 에서는 여기서 입력칸에 초점을 다시 주면 iPadOS 편집 메뉴(검정)가 앱
+    // 메뉴와 함께 뜬다. 초점은 앱 메뉴를 닫을 때 되돌린다(ui/native-edit-menu.ts).
+    if (!document.documentElement.classList.contains('rhwp-ios')) this.textarea.focus();
     return;
   }
 

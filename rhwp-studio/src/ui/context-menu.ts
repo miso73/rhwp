@@ -1,7 +1,7 @@
 import type { CommandDispatcher } from '@/command/dispatcher';
 import type { CommandRegistry } from '@/command/registry';
 import { formatShortcutLabel } from '@/engine/navigation-keymap';
-import { suppressNativeEditMenu } from './native-edit-menu';
+import { suppressNativeEditMenu, installSecondaryClickGuard, takeEarlySuppression } from './native-edit-menu';
 
 /** 컨텍스트 메뉴 항목 정의 */
 export interface ContextMenuItem {
@@ -34,7 +34,9 @@ export class ContextMenu {
   constructor(
     private dispatcher: CommandDispatcher,
     private registry: CommandRegistry,
-  ) {}
+  ) {
+    installSecondaryClickGuard();
+  }
 
   /** 메뉴 항목들을 container 에 채운다(하위 메뉴는 재귀). */
   private fill(menu: HTMLElement, items: ContextMenuItem[]): void {
@@ -149,7 +151,7 @@ export class ContextMenu {
   show(x: number, y: number, items: ContextMenuItem[]): void {
     this.hide();
     // [iPad fix35] iPadOS 편집 메뉴(검정)가 앱 메뉴와 겹쳐 뜨지 않게 입력칸 초점을 잠시 푼다.
-    this.restoreFocus = suppressNativeEditMenu();
+    this.restoreFocus = takeEarlySuppression() ?? suppressNativeEditMenu();
 
     const menu = document.createElement('div');
     menu.className = 'context-menu';

@@ -44,3 +44,41 @@ export function suppressNativeEditMenu(doc: DocumentLike = document as unknown a
     try { active.focus({ preventScroll: true }); } catch { /* 되돌리기 실패는 무시 */ }
   };
 }
+
+/**
+ * [iPad fix47] 앱 메뉴를 연 뒤(contextmenu 이벤트)에 초점을 풀면 이미 늦을 때가 있다: iPadOS 는
+ * 보조 클릭을 누르는 순간 입력칸에 초점이 있으면 편집 메뉴를 준비한다. 그래서 보조 단추를
+ * **누르는 순간(pointerdown/mousedown, button 2)** 초점을 먼저 풀어 두고, 이어서 앱 메뉴가 열리면
+ * 그 되돌리기를 넘겨받는다. 앱 메뉴가 열리지 않으면 잠시 뒤 초점을 되돌린다.
+ */
+let earlyRestore: (() => void) | null = null;
+let earlyTimer: ReturnType<typeof setTimeout> | null = null;
+let guardInstalled = false;
+
+export function installSecondaryClickGuard(doc: Document = document): void {
+  if (guardInstalled) return;
+  guardInstalled = true;
+  const onDown = (e: MouseEvent) => {
+    if (e.button !== 2) return;
+    const restore = suppressNativeEditMenu(doc as unknown as DocumentLike);
+    if (!restore) return;
+    earlyRestore = restore;
+    if (earlyTimer) clearTimeout(earlyTimer);
+    earlyTimer = setTimeout(() => {
+      earlyTimer = null;
+      const r = earlyRestore;
+      earlyRestore = null;
+      r?.();
+    }, 1500);
+  };
+  doc.addEventListener('pointerdown', onDown as EventListener, true);
+  doc.addEventListener('mousedown', onDown as EventListener, true);
+}
+
+/** 보조 클릭에서 미리 풀어 둔 초점의 되돌리기를 넘겨받는다(앱 메뉴를 닫을 때 쓴다). */
+export function takeEarlySuppression(): (() => void) | null {
+  if (earlyTimer) { clearTimeout(earlyTimer); earlyTimer = null; }
+  const r = earlyRestore;
+  earlyRestore = null;
+  return r;
+}
