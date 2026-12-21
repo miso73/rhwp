@@ -66,6 +66,7 @@ import { openDocumentViaPicker } from '../file-open-picker';
 import { composePrintMemos, createPrintMemoOptions, type PrintMemoOptions } from '@/command/print-memo';
 import { PdfPrintDialog } from '@/ui/pdf-print-dialog';
 import { buildDocumentPdf } from '../pdf-export';
+import { loadPrintLayout, savePrintLayout, type PrintLayout } from '../pdf-page-layout';
 import { userSettings } from '@/core/user-settings';
 import { showToast } from '@/ui/toast';
 import { addRecentDoc, clearRecentDocs, listRecentDocs, removeRecentDoc } from '@/recent/recent-store';
@@ -1104,6 +1105,106 @@ async function runPdfPrint(services: CommandServices): Promise<void> {
   }
 }
 
+/** [iPad fix48] 쪽 크기(pt)를 흔한 용지 이름으로 — 안내 문구용. */
+function describePaper(wPt: number, hPt: number): string {
+  const mm = (pt: number) => Math.round(pt / 72 * 25.4);
+  const w = mm(wPt);
+  const h = mm(hPt);
+  const short = Math.min(w, h);
+  const long = Math.max(w, h);
+  const known: Array<[string, number, number]> = [
+    ['A3', 297, 420], ['A4', 210, 297], ['A5', 148, 210], ['B4', 257, 364], ['B5', 182, 257],
+    ['B5(ISO)', 176, 250], ['레터', 216, 279],
+  ];
+  const hit = known.find(([, a, b]) => Math.abs(a - short) <= 2 && Math.abs(b - long) <= 2);
+  const dir = w > h ? '가로' : '세로';
+  return `${hit ? `${hit[0]} ` : ''}${dir} (${w}×${h}mm)`;
+}
+
+/**
+ * [iPad fix48] 인쇄 배치 고르기. 고르면 그 값, 취소하면 null.
+ * 마지막에 고른 배치를 기억해 다음 인쇄의 기본값으로 쓴다.
+ */
+function choosePrintLayout(
+  services: CommandServices,
+  msg: HTMLElement,
+  btns: HTMLElement,
+  bar: HTMLElement,
+  mkBtn: (label: string, primary?: boolean) => HTMLButtonElement,
+): Promise<PrintLayout | null> {
+  let paper = '';
+  let landscape = false;
+  try {
+    const info = services.wasm.getPageInfo(0);
+    paper = describePaper(info.width * 0.75, info.height * 0.75);
+    landscape = info.width > info.height;
+  } catch { /* 쪽 정보 없음 */ }
+  const options: Array<{ value: PrintLayout; title: string; desc: string }> = [
+    { value: 'original', title: '문서 용지 그대로', desc: '쪽 크기 그대로 보냅니다. 용지와 크기·방향이 다르면 프린터가 돌리거나 줄여 찍습니다.' },
+    { value: 'a4-fit', title: 'A4 세로에 한 쪽씩', desc: 'A4 세로 용지에 쪽을 돌리지 않고 똑바로 세워, 용지에 맞게 키우거나 줄여 가운데 놓습니다.' },
+    {
+      value: 'a4-2up',
+      title: 'A4 한 장에 두 쪽씩',
+      desc: landscape
+        ? 'A4 세로 용지에 가로 쪽 두 개를 위·아래로 모읍니다.'
+        : 'A4 가로 용지에 세로 쪽 두 개를 나란히 모읍니다(프린터가 A4 용지에 맞춰 찍습니다).',
+    },
+  ];
+  let current = loadPrintLayout();
+  return new Promise((resolve) => {
+    bar.style.display = 'none';
+    msg.innerHTML = '';
+    const head = document.createElement('div');
+    head.textContent = paper ? `용지 배치를 고르세요. 이 문서: ${paper}` : '용지 배치를 고르세요.';
+    head.style.cssText = 'margin-bottom:10px;';
+    msg.appendChild(head);
+    const list = document.createElement('div');
+    list.setAttribute('role', 'radiogroup');
+    list.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
+    const rows: HTMLLabelElement[] = [];
+    const paint = () => rows.forEach((row) => {
+      const on = row.dataset.value === current;
+      row.style.borderColor = on ? '#6b7280' : 'var(--color-border,#c5c9d2)';
+      row.style.background = on ? 'rgba(107,114,128,.12)' : 'transparent';
+      (row.querySelector('input') as HTMLInputElement).checked = on;
+    });
+    for (const opt of options) {
+      const row = document.createElement('label');
+      row.dataset.value = opt.value;
+      row.style.cssText = 'display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--color-border,#c5c9d2);border-radius:10px;cursor:pointer;';
+      const radio = document.createElement('input');
+      radio.type = 'radio';
+      radio.name = 'rhwp-print-layout';
+      radio.value = opt.value;
+      radio.style.cssText = 'margin-top:4px;accent-color:#6b7280;';
+      const text = document.createElement('div');
+      const t = document.createElement('div');
+      t.textContent = opt.title;
+      t.style.fontWeight = '600';
+      const d = document.createElement('div');
+      d.textContent = opt.desc;
+      d.style.cssText = 'font-size:13px;opacity:.75;line-height:1.45;';
+      text.append(t, d);
+      row.append(radio, text);
+      row.addEventListener('click', () => { current = opt.value; paint(); });
+      rows.push(row);
+      list.appendChild(row);
+    }
+    msg.appendChild(list);
+    paint();
+    btns.innerHTML = '';
+    const cancel = mkBtn('취소');
+    cancel.addEventListener('click', () => resolve(null));
+    const go = mkBtn('PDF 만들기', true);
+    go.addEventListener('click', () => {
+      savePrintLayout(current);
+      bar.style.display = '';
+      resolve(current);
+    });
+    btns.append(cancel, go);
+  });
+}
+
 /**
  * PDF 파일로 바로 저장 (iPad 수정판). 브라우저 인쇄 창을 거치지 않고 앱이 PDF 를 만들어
  * 공유(파일에 저장·메일 등) 또는 내려받기로 넘긴다. 만드는 데 시간이 걸려 사용자 탭의
@@ -1149,20 +1250,33 @@ async function runPdfExport(services: CommandServices, purpose: 'save' | 'print'
   const originalStatus = statusEl?.textContent || '';
   try {
     flushDeferredPaginationBeforeExplicitOutput(services, 'export-pdf');
+    // [iPad fix48] 인쇄는 먼저 용지 배치를 고른다(A4 맞춤 · 한 장에 두 쪽).
+    let layout: PrintLayout = 'original';
+    if (purpose === 'print') {
+      const picked = await choosePrintLayout(services, msg, btns, bar, mkBtn);
+      if (!picked) { close(); return; }
+      layout = picked;
+      msg.textContent = 'PDF를 만드는 중입니다…';
+      btns.innerHTML = '';
+      btns.appendChild(cancelBtn);
+    }
     await waitForHostPaint();
     const result = await buildDocumentPdf(services, (cur, total) => {
       msg.textContent = `PDF를 만드는 중입니다… (${cur} / ${total}쪽)`;
       fill.style.width = `${Math.round((cur / total) * 100)}%`;
       if (statusEl) statusEl.textContent = `PDF 만드는 중 ${cur}/${total}`;
-    });
+    }, layout);
     if (cancelled) return;
     fill.style.width = '100%';
     const mb = result.blob.size / (1024 * 1024);
     const sizeText = mb >= 1 ? `${mb.toFixed(1)}MB` : `${Math.max(1, Math.round(result.blob.size / 1024))}KB`;
     msg.innerHTML = '';
     const line1 = document.createElement('div');
+    const sheetNote = layout !== 'original' && result.sheetCount
+      ? `${result.pageCount}쪽 → A4 ${result.sheetCount}장` : `${result.pageCount}쪽`;
     line1.textContent = purpose === 'print'
-      ? `인쇄할 준비가 되었습니다. (${result.pageCount}쪽) 「인쇄하기」를 누른 뒤 공유 창에서 「프린트」를 고르세요.`
+      ? `인쇄할 준비가 되었습니다. (${sheetNote}) 「인쇄하기」를 누른 뒤 공유 창에서 「프린트」를 고르세요.`
+        + (layout !== 'original' ? ' 프린터 옵션의 용지는 A4로 두세요.' : '')
       : `PDF가 준비되었습니다. (${result.pageCount}쪽, ${sizeText})`;
     const line2 = document.createElement('div');
     line2.style.cssText = 'font-size:13px;opacity:.75;margin-top:4px;word-break:break-all;';

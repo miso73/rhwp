@@ -14,6 +14,7 @@
  *   낱말 사이 빈칸도 넣어 읽을 때 낱말이 붙지 않게 하고, 문서 언어를 한국어로 적는다.
  * - 화면 보조 표시(문단 부호·조판 부호·투명 선)는 끄고 그린 뒤 원래대로 돌려 놓는다.
  */
+import { PdfPageSink, type PrintLayout } from './pdf-page-layout';
 import type { CommandServices } from './types';
 import {
   buildGlyphlessTtf, cidToGidMapAllToGlyph1, identityToUnicodeCMap, glyphCode, GLYPHLESS_FONT_NAME,
@@ -29,6 +30,8 @@ export interface PdfExportResult {
   blob: Blob;
   fileName: string;
   pageCount: number;
+  /** [fix48] 인쇄 배치에서 만든 PDF 쪽(용지) 수. 원래 크기 그대로이면 pageCount 와 같다. */
+  sheetCount?: number;
   /** [fix41] 글꼴 파일을 실을 수 없어 비슷한 글꼴로 바꿔 담은 글꼴 이름들. */
   substitutedFonts?: string[];
 }
@@ -208,13 +211,14 @@ const nextFrame = () => new Promise<void>((r) => setTimeout(r, 0));
 export async function buildDocumentPdf(
   services: CommandServices,
   onProgress: (current: number, total: number) => void,
+  layout: PrintLayout = 'original',
 ): Promise<PdfExportResult> {
   try {
     const { buildVectorTextPdf } = await import('./pdf-export-vector');
-    return await buildVectorTextPdf(services, onProgress);
+    return await buildVectorTextPdf(services, onProgress, layout);
   } catch (err) {
     console.warn('[pdf-export] 벡터 글자 PDF 실패 — 쪽 그림 방식으로 만든다:', err);
-    return buildRasterPdf(services, onProgress);
+    return buildRasterPdf(services, onProgress, layout);
   }
 }
 
@@ -222,6 +226,7 @@ export async function buildDocumentPdf(
 export async function buildRasterPdf(
   services: CommandServices,
   onProgress: (current: number, total: number) => void,
+  layout: PrintLayout = 'original',
 ): Promise<PdfExportResult> {
   const wasm = services.wasm;
   const pageCount = wasm.pageCount;
@@ -243,7 +248,7 @@ export async function buildRasterPdf(
   const catalogId = pdf.reserve();
   const pagesId = pdf.reserve();
   const infoId = pdf.reserve();
-  const pageIds: number[] = [];
+  const sink = new PdfPageSink(pdf, pagesId, layout);
   // [iPad fix38] 글자 층 글꼴: 빈 글리프 TrueType 하나(Type0/Identity-H). 쓰일 때만 싣는다.
   const textFontId = pdf.reserve();
   let textFontUsed = false;
@@ -328,15 +333,9 @@ export async function buildRasterPdf(
       if (pageHasText) textFontUsed = true;
       const raw = enc.encode(content);
       const packed = await deflate(raw);
-      const contentId = pdf.reserve();
-      pdf.stream(contentId, packed ? ' /Filter /FlateDecode' : '', packed ?? raw);
-
       const fontRes = pageHasText ? `/TX ${textFontId} 0 R` : '';
-      const pageId = pdf.reserve();
-      pdf.obj(pageId, `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${f(wPt)} ${f(hPt)}] `
-        + `/Resources << /XObject << /Im0 ${imgId} 0 R >>${fontRes ? ` /Font << ${fontRes} >>` : ''} >> `
-        + `/Contents ${contentId} 0 R >>`);
-      pageIds.push(pageId);
+      sink.addPage(wPt, hPt, packed ? ' /Filter /FlateDecode' : '', packed ?? raw,
+        `/XObject << /Im0 ${imgId} 0 R >>${fontRes ? ` /Font << ${fontRes} >>` : ''}`);
     }
   } finally {
     setMarks(saved.para, saved.ctrl, saved.tb);
@@ -369,13 +368,14 @@ export async function buildRasterPdf(
     pdf.obj(textFontId, '<< >>');
   }
 
+  const pageIds = sink.finish();
   pdf.obj(pagesId, `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`);
   // [iPad fix38] 문서 언어를 한국어로 적어, 「말하기」가 한국어 목소리로 읽게 한다.
   pdf.obj(catalogId, `<< /Type /Catalog /Pages ${pagesId} 0 R /Lang (ko-KR) /ViewerPreferences << /DisplayDocTitle true >> >>`);
   const fileName = pdfFileNameFor(wasm.fileName);
   const now = pdfDate(new Date());
   pdf.obj(infoId, `<< /Title ${pdfString(fileName.replace(/\.pdf$/i, ''))} /Producer ${pdfString('rhwp (iPad 수정판)')} /CreationDate (${now}) /ModDate (${now}) >>`);
-  return { blob: pdf.finish(catalogId, infoId), fileName, pageCount };
+  return { blob: pdf.finish(catalogId, infoId), fileName, pageCount, sheetCount: pageIds.length };
 }
 
 function safe<T>(fn: () => T, fallback: T): T {

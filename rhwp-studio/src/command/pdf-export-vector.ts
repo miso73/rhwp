@@ -20,6 +20,7 @@ import { buildTrueTypeSubset, type PathCommand } from './pdf-font-subset';
 import { parseCanvasFont, parseCssColor, type ParsedFont } from './pdf-canvas-parse';
 import { woff2ToSfnt } from './woff2-to-sfnt';
 import { segmentByFont, type FontSegment } from './pdf-export-vector-segment';
+import { PdfPageSink, type PrintLayout } from './pdf-page-layout';
 
 const RENDER_SCALE = 2.5; // 96dpi × 2.5 = 240dpi
 const PX_TO_PT = 72 / 96;
@@ -33,6 +34,8 @@ export interface PdfExportResult {
   blob: Blob;
   fileName: string;
   pageCount: number;
+  /** [fix48] 인쇄 배치에서 만든 PDF 쪽(용지) 수. */
+  sheetCount?: number;
   /** 글자를 벡터로 쓴 개수와 쪽 그림에 남긴 개수(진단용). */
   vectorRuns?: number;
   rasterRuns?: number;
@@ -506,6 +509,7 @@ export function pdfFileNameFor(fileName: string): string {
 export async function buildVectorTextPdf(
   services: CommandServices,
   onProgress: (current: number, total: number) => void,
+  layout: PrintLayout = 'original',
 ): Promise<PdfExportResult> {
   const wasm = services.wasm;
   const pageCount = wasm.pageCount;
@@ -520,7 +524,8 @@ export async function buildVectorTextPdf(
   const catalogId = pdf.reserve();
   const pagesId = pdf.reserve();
   const infoId = pdf.reserve();
-  const pageIds: number[] = [];
+  // [iPad fix48] 인쇄 배치(A4 맞춤·2쪽 모아 찍기)는 쪽 내용을 Form XObject 로 담아 용지에 놓는다.
+  const sink = new PdfPageSink(pdf, pagesId, layout);
   const supply = new FontSupply(fontkit, pdf);
   const gsIds = new Map<string, number>();
 
@@ -745,15 +750,10 @@ export async function buildVectorTextPdf(
       if (text) content += `BT\n${text}ET\n`;
       const raw = enc.encode(content);
       const packed = await deflate(raw);
-      const contentId = pdf.reserve();
-      pdf.stream(contentId, packed ? ' /Filter /FlateDecode' : '', packed ?? raw);
       const fontRes = [...pageFonts].map(([n, id]) => `/${n} ${id} 0 R`).join(' ');
       const gsRes = [...pageGs].map(([n, id]) => `/${n} ${id} 0 R`).join(' ');
-      const pageId = pdf.reserve();
-      pdf.obj(pageId, `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${f(wPt)} ${f(hPt)}] `
-        + `/Resources << ${xobj}${fontRes ? ` /Font << ${fontRes} >>` : ''}${gsRes ? ` /ExtGState << ${gsRes} >>` : ''} >> `
-        + `/Contents ${contentId} 0 R >>`);
-      pageIds.push(pageId);
+      sink.addPage(wPt, hPt, packed ? ' /Filter /FlateDecode' : '', packed ?? raw,
+        `${xobj}${fontRes ? ` /Font << ${fontRes} >>` : ''}${gsRes ? ` /ExtGState << ${gsRes} >>` : ''}`);
     }
   } finally {
     if (src) { src.width = 0; src.height = 0; }
@@ -761,10 +761,11 @@ export async function buildVectorTextPdf(
   }
 
   await writeFonts(pdf, supply.used);
+  const pageIds = sink.finish();
   pdf.obj(pagesId, `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`);
   pdf.obj(catalogId, `<< /Type /Catalog /Pages ${pagesId} 0 R /Lang (ko-KR) /ViewerPreferences << /DisplayDocTitle true >> >>`);
   const fileName = pdfFileNameFor(wasm.fileName);
   const now = pdfDate(new Date());
   pdf.obj(infoId, `<< /Title ${pdfString(fileName.replace(/\.pdf$/i, ''))} /Producer ${pdfString('rhwp (iPad 수정판)')} /CreationDate (${now}) /ModDate (${now}) >>`);
-  return { blob: pdf.finish(catalogId, infoId), fileName, pageCount, vectorRuns, rasterRuns, substitutedFonts: [...substituted] };
+  return { blob: pdf.finish(catalogId, infoId), fileName, pageCount, sheetCount: pageIds.length, vectorRuns, rasterRuns, substitutedFonts: [...substituted] };
 }
