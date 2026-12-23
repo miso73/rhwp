@@ -12,6 +12,7 @@ import type { SidePanelView } from './side-panel-host';
 import { WasmBridge } from '@/core/wasm-bridge';
 import { rememberAppCopy } from '@/engine/ios-clipboard-keys';
 import { filePickerAccept, normalizePickedDocument } from '@/command/ios-file-pick';
+import { isAndroidApp, isTouchApp } from '@/core/app-platform';
 
 export interface RefDoc {
   bytes: Uint8Array;
@@ -87,12 +88,16 @@ export function setAiOpener(fn: () => void): void { aiOpener = fn; if (pane) syn
 /** 참고 문서나 AI 도우미 중 하나라도 오른쪽 창에 떠 있는가 — 본문 맞춤은 이때만 */
 function paneActive(): boolean { return !!current || aiOpen; }
 
+const ANDROID_NARROW_PX = 760;
 /**
  * [iPad fix27] 창이 화면보다 좁은가 — iPad 화면 나누기·창 모드로 다른 앱과 나란히 놓으면
  * 편집 화면 오른쪽이 잘린다. 이때는 참고 창이 없어도 본문 맞춤을 한다.
  */
 function narrowWindow(): boolean {
-  if (!document.documentElement.classList.contains('rhwp-ios')) return false;
+  if (!isTouchApp()) return false; // iPad 와 갤럭시탭
+  // 안드로이드는 화면 나누기 때 screen 크기까지 창 크기로 알려 주기도 한다 — A4 한 쪽(794px)이
+  // 들어가지 않는 폭이면 좁은 창으로 본다.
+  if (isAndroidApp() && window.innerWidth < ANDROID_NARROW_PX) return true;
   const a = screen.width;
   const b = screen.height;
   if (!a || !b) return false;

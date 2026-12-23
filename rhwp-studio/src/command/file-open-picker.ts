@@ -6,7 +6,8 @@ import {
   type FileSystemFileHandleLike,
   type FileSystemWindowLike,
 } from './file-system-access.ts';
-import { filePickerAccept } from './ios-file-pick.ts';
+import { filePickerAccept, normalizePickedDocument } from './ios-file-pick.ts';
+import { isAndroidApp } from '../core/app-platform.ts';
 
 export interface OpenFilePickerDependencies {
   pdfImportEnabled?: boolean;
@@ -34,7 +35,7 @@ export async function openDocumentViaPicker(deps: OpenFilePickerDependencies): P
   let handle: FileSystemFileHandleLike | null = null;
   if (nativeOpenPickerAvailable) {
     try {
-      handle = await pickOpenFileHandle(deps.windowLike, deps.pdfImportEnabled);
+      handle = await pickOpenFileHandle(deps.windowLike, deps.pdfImportEnabled, isAndroidApp());
     } catch (error) {
       // 교차 출처 서브프레임 등에서 showOpenFilePicker 자체가 거부되는 경우(SecurityError 등).
       deps.warn('[file:open] File System Access API 실패, 폴백:', error);
@@ -55,7 +56,11 @@ export async function openDocumentViaPicker(deps: OpenFilePickerDependencies): P
   }
 
   try {
-    const { bytes, name } = await readFileFromHandle(handle);
+    const { bytes, name: pickedName } = await readFileFromHandle(handle);
+    // 갤럭시탭: 확장자 없이 넘어온 이름은 내용으로 판별해 맞춘다.
+    const name = isAndroidApp()
+      ? (await normalizePickedDocument(new File([bytes as BlobPart], pickedName))).name
+      : pickedName;
     deps.emitOpenDocument({
       bytes,
       fileName: name,

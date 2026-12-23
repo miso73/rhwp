@@ -682,7 +682,7 @@ pre.dialog-pdf-import-json { margin: 0; max-height: 160px; overflow: auto; }
 .context-menu .cm-sub.open {
   background: var(--color-accent-bg);
 }
-html.rhwp-ios .context-menu .md-item {
+html:is(.rhwp-ios, .rhwp-android) .context-menu .md-item {
   min-height: 36px;
   display: flex;
   align-items: center;

@@ -343,4 +343,4 @@
 }
 .pp-wrap-btn.pp-wrap-pic[hidden] { display: none; }
 .pp-wrap-name { white-space: nowrap; color: #333; }
-html.rhwp-ios .pp-wrap-btn.pp-wrap-pic { min-width: 64px; padding: 6px 6px 4px; }
+html:is(.rhwp-ios, .rhwp-android) .pp-wrap-btn.pp-wrap-pic { min-width: 64px; padding: 6px 6px 4px; }

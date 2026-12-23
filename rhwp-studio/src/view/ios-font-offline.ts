@@ -13,6 +13,7 @@
  * 아이패드에 글꼴을 따로 설치하는 대신 이렇게 앱 저장소에 받아 둔다.
  */
 import { FONT_RULE_WEBFONT_ENTRIES } from '@/core/font-rule-runtime';
+import { isTouchApp } from '@/core/app-platform';
 
 /** 시작할 때 조용히 받아 두는 기본 글꼴(문서 기본 서체). */
 const CORE_FACES = ['함초롬바탕', '함초롬돋움', 'HCR Batang', 'HCR Dotum', 'HCRDotum', '한컴바탕', '한컴돋움'];
@@ -107,7 +108,7 @@ function addMenuItem(): void {
 }
 
 export function installIosFontOffline(): void {
-  if (!document.documentElement.classList.contains('rhwp-ios')) return;
+  if (!isTouchApp()) return; // iPad 와 갤럭시탭
   addMenuItem();
   if (!('serviceWorker' in navigator)) return;
   setTimeout(() => {

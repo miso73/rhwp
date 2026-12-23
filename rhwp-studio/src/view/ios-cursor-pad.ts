@@ -9,6 +9,8 @@
  * 버튼을 눌러도 입력칸 포커스를 빼앗지 않으므로(포인터 기본 동작을 막음) 키보드는 그대로다.
  */
 
+import { isTouchApp } from '../core/app-platform';
+
 type NavKey = 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown' | 'Home' | 'End';
 
 /** 끌기 칸에서 한 글자·한 줄로 치는 손가락 이동 거리(px). */
@@ -18,8 +20,7 @@ const REPEAT_DELAY_MS = 380;
 const REPEAT_MS = 70;
 
 export function installIosCursorPad(navigate: (key: NavKey) => void): void {
-  const root = document.documentElement;
-  if (!root.classList.contains('rhwp-ios')) return;
+  if (!isTouchApp()) return;
 
   const pad = document.createElement('div');
   pad.id = 'rhwp-cursor-pad';

@@ -16,6 +16,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { isTouchApp } from '../core/app-platform';
+
 interface KeeperHost {
   getInputHandler(): any;
 }
@@ -41,7 +43,7 @@ function nothingFocused(): boolean {
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn', 'FnLock', 'Hyper', 'Super', 'OS', 'Unidentified', 'Process', 'Dead']);
 
 export function installIosFocusKeeper(host: KeeperHost): void {
-  if (!document.documentElement.classList.contains('rhwp-ios')) return;
+  if (!isTouchApp()) return; // iPad 와 갤럭시탭
 
   // 1. 편집 중 빈 곳 누름으로 초점을 잃지 않게
   document.addEventListener('mousedown', (e) => {

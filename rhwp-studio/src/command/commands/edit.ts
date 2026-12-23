@@ -1,5 +1,6 @@
 import { showToast } from '@/ui/toast';
-import { copyOrCut, paste as iosPaste, isIosApp } from '@/engine/ios-clipboard-keys';
+import { copyOrCut, paste as iosPaste } from '@/engine/ios-clipboard-keys';
+import { isTouchApp } from '@/core/app-platform';
 import type { CommandDef } from '../types';
 import { FieldEditDialog } from '@/ui/field-edit-dialog';
 import { FindDialog, navigateToSearchHit } from '@/ui/find-dialog';
@@ -47,9 +48,9 @@ export const editCommands: CommandDef[] = [
     shortcutLabel: 'Ctrl+X',
     canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && (ctx.hasSelection || ctx.inPictureObjectSelection || ctx.inTableObjectSelection),
     execute(services) {
-      // iPad: 리본 단추·메뉴에서는 브라우저 복사 명령이 막혀 있어 앱 클립보드 경로로 처리한다.
+      // iPad·갤럭시탭: 리본 단추·메뉴에서는 브라우저 복사 명령이 막혀 있어 앱 클립보드 경로로 처리한다.
       const ih = services.getInputHandler();
-      if (ih && isIosApp()) { copyOrCut(ih, true); return; }
+      if (ih && isTouchApp()) { copyOrCut(ih, true); return; }
       ih?.performCut();
     },
   },
@@ -61,7 +62,7 @@ export const editCommands: CommandDef[] = [
     canExecute: (ctx) => ctx.hasDocument && (ctx.hasSelection || ctx.inPictureObjectSelection || ctx.inTableObjectSelection || ctx.inCellSelectionMode),
     execute(services) {
       const ih = services.getInputHandler();
-      if (ih && isIosApp()) { copyOrCut(ih, false); return; }
+      if (ih && isTouchApp()) { copyOrCut(ih, false); return; }
       ih?.performCopy();
     },
   },
@@ -73,7 +74,7 @@ export const editCommands: CommandDef[] = [
     canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
     execute(services) {
       const ih = services.getInputHandler();
-      if (ih && isIosApp()) {
+      if (ih && isTouchApp()) {
         void iosPaste(ih, { toast: (message, ms) => showToast({ message, durationMs: ms }) });
         return;
       }

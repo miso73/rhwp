@@ -1,3 +1,4 @@
+import { isTouchApp } from '@/core/app-platform';
 import { compareFontNames } from '../core/font-name-order.ts';
 import type { WasmBridge } from '@/core/wasm-bridge';
 import type { EventBus } from '@/core/event-bus';
@@ -593,7 +594,7 @@ export class Toolbar {
       const rect = btn.getBoundingClientRect();
       popup.style.left = `${rect.left + window.scrollX}px`;
       popup.style.top = `${rect.bottom + window.scrollY + 2}px`;
-      const big = document.documentElement.classList.contains('rhwp-ios');
+      const big = isTouchApp();
       const cellSize = big ? 40 : 28;
       for (const ch of BULLETS) {
         const cell = document.createElement('button');

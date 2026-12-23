@@ -1,6 +1,6 @@
 /*
  * [#9804 후속] iPad/iPhone 표시 보정 — 번들 전에 동기 실행해 첫 화면부터 적용한다.
- * (수정판 0.9.3-ipadfix48, 2026-12-22 배포)
+ * (수정판 0.9.3-ipadfix49, 2026-12-24 배포)
  *
  * iPadOS 26 이후 홈 화면 웹 앱·사파리는 화면 맨 위(상태 막대 아래)에 시스템의
  * '스크롤 가장자리 흐림' 효과를 덮어, 그 자리에 있던 메뉴 막대 글자가 흐리게 보인다.
@@ -14,8 +14,16 @@
     var ua = navigator.userAgent || '';
     var isIOS = /iPad|iPhone|iPod/.test(ua) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    if (!isIOS) return;
     var root = document.documentElement;
+    if (!isIOS) {
+      // [갤럭시탭 fix49] 안드로이드는 따로 표시한다(아이패드 표시와 함께 붙지 않는다).
+      // 크롬 「데스크톱 사이트」로 열면 UA 에 Android 가 없으므로 ARM 리눅스 + 손가락 화면으로도 본다.
+      var uaData = navigator.userAgentData;
+      var isAndroid = /Android/i.test(ua) || !!(uaData && uaData.platform === 'Android') ||
+        (!/CrOS/.test(ua) && /^Linux (arm|aarch)/i.test(navigator.platform || '') && navigator.maxTouchPoints > 1);
+      if (isAndroid) root.classList.add('rhwp-android');
+      return;
+    }
     root.classList.add('rhwp-ios');
     var standalone = window.navigator.standalone === true ||
       (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);

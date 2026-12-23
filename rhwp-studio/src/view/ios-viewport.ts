@@ -6,14 +6,18 @@
  * 실제로 보이는 높이(visualViewport.height)로 앱 높이를 맞추고, 높이가 바뀌면 캐럿을
  * 다시 화면 안으로 끌어온다.
  *
+ * [갤럭시탭 fix49] 안드로이드 크롬도 108 판부터 키보드가 화면 배치 높이를 줄이지 않아 같은 처리를 쓴다.
+ *
  * ?debug=1 로 열면 화면 왼쪽 아래에 진단 정보를 띄운다(본문 폭 맞춤·트랙패드·화면 높이).
  */
 import { trackpadDebug } from '../engine/ios-caret-trackpad';
+import { isAndroidApp, isTouchApp } from '../core/app-platform';
 
 export function installIosViewportFit(onResized: () => void): void {
   const root = document.documentElement;
   const vv = window.visualViewport;
-  if (!vv || !root.classList.contains('rhwp-ios')) return;
+  if (!vv || !isTouchApp()) return;
+  const android = isAndroidApp();
 
   let last = -1;
   let lastKbd: boolean | null = null;
@@ -32,7 +36,10 @@ export function installIosViewportFit(onResized: () => void): void {
     const target = typingTarget();
     let h = Math.round(vv.height);
     // 사용자가 손가락으로 화면 자체를 확대한 상태에서는 높이를 건드리지 않는다.
-    const zoomed = Math.abs((vv.scale || 1) - 1) > 0.01;
+    // 안드로이드 「데스크톱 사이트」는 확대하지 않아도 배율이 1 이 아니므로 보이는 폭으로 가린다.
+    const zoomed = android
+      ? vv.width < document.documentElement.clientWidth * 0.98
+      : Math.abs((vv.scale || 1) - 1) > 0.01;
     if (!zoomed && (window.scrollX !== 0 || window.scrollY !== 0)) window.scrollTo(0, 0);
     // iPadOS 가 키보드를 내린 뒤 보이는 높이를 늦게(또는 아예) 알려 주지 않는 일이 있다
     // (홈 화면 앱·하드웨어 키보드 연결 때). 입력칸에 초점이 없으면 키보드는 내려간 것이다.

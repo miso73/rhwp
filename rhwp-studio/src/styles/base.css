@@ -285,28 +285,38 @@ html.rhwp-ios.rhwp-standalone #studio-root {
   }
 }
 
-/* [#9804 후속] iPad: 가상 키보드가 덮지 않는 실제 보이는 높이로 앱을 맞춘다(src/view/ios-viewport.ts). */
-html.rhwp-ios body,
-html.rhwp-ios #studio-root {
+/* [갤럭시탭 fix49] 화면을 아래로 당기면 크롬이 앱을 새로 고쳐 쓰던 글을 잃을 수 있다 — 막는다.
+   키보드가 떠 있을 때 문서 끝에서 더 밀어도 화면 전체가 밀리지 않게 한다. */
+html.rhwp-android,
+html.rhwp-android body {
+  overscroll-behavior: none;
+}
+html.rhwp-android.rhwp-kbd #scroll-container {
+  overscroll-behavior: contain;
+}
+
+/* [#9804 후속] iPad·갤럭시탭: 가상 키보드가 덮지 않는 실제 보이는 높이로 앱을 맞춘다(src/view/ios-viewport.ts). */
+html:is(.rhwp-ios, .rhwp-android) body,
+html:is(.rhwp-ios, .rhwp-android) #studio-root {
   height: var(--rhwp-vvh, 100dvh);
 }
 
 /* [#9804 후속] iPad 가상 키보드가 올라와 있는 동안 큰 아이콘 도구 상자를 숨긴다(ios-viewport.ts). */
-html.rhwp-ios.rhwp-kbd #icon-toolbar {
+html:is(.rhwp-ios, .rhwp-android).rhwp-kbd #icon-toolbar {
   display: none !important;
 }
 
 /* [#9804 후속] iPad 가상 키보드가 올라와 있는 동안: 아래 상태 막대를 숨기고, 그 아래쪽에
    커서 패드 자리(54px)를 따로 비워 둔다. 패드가 문서 글줄을 덮지 않는다(실기기 fix7 에서 덮었음). */
-html.rhwp-ios.rhwp-kbd #status-bar {
+html:is(.rhwp-ios, .rhwp-android).rhwp-kbd #status-bar {
   display: none !important;
 }
-html.rhwp-ios.rhwp-kbd body,
-html.rhwp-ios.rhwp-kbd #studio-root {
+html:is(.rhwp-ios, .rhwp-android).rhwp-kbd body,
+html:is(.rhwp-ios, .rhwp-android).rhwp-kbd #studio-root {
   height: calc(var(--rhwp-vvh, 100dvh) - 54px);
 }
 /* 키보드가 올라와 있으면 문서 캐럿을 굵고 파랗게, 깜박이지 않게 그려 어디 있는지 늘 보이게 한다. */
-html.rhwp-ios.rhwp-kbd #scroll-container .caret {
+html:is(.rhwp-ios, .rhwp-android).rhwp-kbd #scroll-container .caret {
   width: 3px !important;
   margin-left: -1px;
   background: #1463ff !important;
@@ -317,7 +327,7 @@ html.rhwp-ios.rhwp-kbd #scroll-container .caret {
 #rhwp-cursor-pad {
   display: none;
 }
-html.rhwp-ios.rhwp-kbd.rhwp-pad #rhwp-cursor-pad {
+html:is(.rhwp-ios, .rhwp-android).rhwp-kbd.rhwp-pad #rhwp-cursor-pad {
   display: flex;
   justify-content: center;
   align-items: center;

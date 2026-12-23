@@ -13,6 +13,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { isTouchApp } from '../core/app-platform';
+
 interface BridgeHost {
   getInputHandler(): any;
 }
@@ -36,7 +38,7 @@ function fire(type: string, x: number, y: number, target: EventTarget, buttons: 
 }
 
 export function installIosTouchBridge(host: BridgeHost): void {
-  if (!document.documentElement.classList.contains('rhwp-ios')) return;
+  if (!isTouchApp()) return; // iPad 와 갤럭시탭
   const sc = document.getElementById('scroll-container');
   if (!sc) return;
   let active = false;

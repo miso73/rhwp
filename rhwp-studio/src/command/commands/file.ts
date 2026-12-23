@@ -39,8 +39,8 @@ import {
   resolveHmlSaveCapability,
 } from '@/core/hml-save-capability';
 import {
+  appendPrintPages,
   appendPrintStyle,
-  appendSvgPage,
   createPrintPage,
   pdfPrintTitle,
   printProgressText,
@@ -66,7 +66,8 @@ import { openDocumentViaPicker } from '../file-open-picker';
 import { composePrintMemos, createPrintMemoOptions, type PrintMemoOptions } from '@/command/print-memo';
 import { PdfPrintDialog } from '@/ui/pdf-print-dialog';
 import { buildDocumentPdf } from '../pdf-export';
-import { loadPrintLayout, savePrintLayout, type PrintLayout } from '../pdf-page-layout';
+import { loadPrintLayout, savePrintLayout, PRINT_LAYOUTS, type PrintLayout } from '../pdf-page-layout';
+import { isAndroidApp } from '@/core/app-platform';
 import { userSettings } from '@/core/user-settings';
 import { showToast } from '@/ui/toast';
 import { addRecentDoc, clearRecentDocs, listRecentDocs, removeRecentDoc } from '@/recent/recent-store';
@@ -897,23 +898,24 @@ function setupPrintDocument(
   doc.title = previewWindow
     ? t('command.file.doc.tooltip', { p1: fileName })
     : pdfPrintTitle(fileName);
-  appendPrintStyle(doc, printPages);
+  // [갤럭시탭 fix49] 갤럭시탭 미리보기는 마지막에 고른 용지 배치로 연다. PC 는 늘 문서 용지 그대로.
+  const layout: PrintLayout = previewWindow && isAndroidApp() ? loadPrintLayout() : 'original';
+  appendPrintStyle(doc, printPages, layout);
 
   doc.body.replaceChildren();
   doc.body.className = previewWindow ? 'rhwp-print-preview' : '';
   if (previewWindow) {
-    appendPrintPreviewBar(doc, previewWindow, fileName, printPages.length, updateMemos);
+    appendPrintPreviewBar(doc, previewWindow, fileName, printPages, layout, updateMemos);
   }
-  for (const printPage of printPages) {
-    appendSvgPage(doc, doc.body, printPage);
-  }
+  appendPrintPages(doc, doc.body, printPages, layout);
 }
 
 function appendPrintPreviewBar(
   doc: Document,
   printWindow: Window,
   fileName: string,
-  pageCount: number,
+  printPages: PrintPage[],
+  initialLayout: PrintLayout,
   updateMemos?: (options: PrintMemoOptions) => PrintPage[],
 ): void {
   const bar = doc.createElement('div');
@@ -936,9 +938,21 @@ function appendPrintPreviewBar(
 
   const title = doc.createElement('span');
   title.className = 'print-preview-title';
-  title.textContent = t('command.file.title.text', { p1: fileName, p2: pageCount });
+  title.textContent = t('command.file.title.text', { p1: fileName, p2: printPages.length });
+
+  let pages = printPages;
+  let layout = initialLayout;
+  const redraw = () => {
+    const replacement = doc.createDocumentFragment();
+    appendPrintPages(doc, replacement, pages, layout);
+    doc.querySelector('style')?.remove();
+    appendPrintStyle(doc, pages, layout);
+    doc.body.querySelectorAll(':scope > .page, :scope > .rhwp-sheet').forEach(page => page.remove());
+    doc.body.append(replacement);
+  };
 
   bar.append(printButton, closeButton, title);
+  if (isAndroidApp()) bar.insertBefore(createSheetLayoutSelect(doc, layout, (next) => { layout = next; redraw(); }), title);
   if (updateMemos) {
     const options = createPrintMemoOptions(doc);
     const disclosure = doc.createElement('details');
@@ -949,13 +963,8 @@ function appendPrintPreviewBar(
     feedback.setAttribute('role', 'status');
     options.fieldset.addEventListener('change', () => {
       try {
-        const pages = updateMemos(options.value());
-        const replacement = doc.createDocumentFragment();
-        for (const page of pages) appendSvgPage(doc, replacement, page);
-        doc.querySelector('style')?.remove();
-        appendPrintStyle(doc, pages);
-        doc.body.querySelectorAll(':scope > .page').forEach(page => page.remove());
-        doc.body.append(replacement);
+        pages = updateMemos(options.value());
+        redraw();
         title.textContent = t('command.file.title.text', { p1: fileName, p2: pages.length });
         feedback.textContent = '';
         printButton.disabled = false;
@@ -967,6 +976,36 @@ function appendPrintPreviewBar(
     bar.append(disclosure, feedback);
   }
   doc.body.appendChild(bar);
+}
+
+/** [갤럭시탭 fix49] 인쇄 미리보기의 용지 배치 고르기. 고른 값은 다음 인쇄에도 쓴다. */
+function createSheetLayoutSelect(
+  doc: Document,
+  current: PrintLayout,
+  onPick: (layout: PrintLayout) => void,
+): HTMLSelectElement {
+  const select = doc.createElement('select');
+  select.id = 'print-layout';
+  select.setAttribute('aria-label', '용지 배치');
+  select.style.cssText = 'height:36px;font:inherit;padding:0 8px;border-radius:5px;border:1px solid #64748b;background:#475569;color:#fff;';
+  const labels: Record<PrintLayout, string> = {
+    original: '문서 용지 그대로',
+    'a4-fit': 'A4 세로에 한 쪽씩',
+    'a4-2up': 'A4 한 장에 두 쪽씩',
+  };
+  for (const value of PRINT_LAYOUTS) {
+    const option = doc.createElement('option');
+    option.value = value;
+    option.textContent = labels[value];
+    select.appendChild(option);
+  }
+  select.value = current;
+  select.addEventListener('change', () => {
+    const next = select.value as PrintLayout;
+    savePrintLayout(next);
+    onPick(next);
+  });
+  return select;
 }
 
 function waitForHostAnimationFrame(): Promise<void> {

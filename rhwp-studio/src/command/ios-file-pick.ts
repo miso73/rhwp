@@ -10,6 +10,16 @@
  * 확장자를 붙인다(저장할 때 형식을 맞추려고).
  */
 
+import { isAndroidApp } from '../core/app-platform.ts';
+
+/**
+ * [갤럭시탭 fix49] 안드로이드도 파일을 MIME 으로 거르는데 hwp·hwpx 는 등록된 형식이 없는 일이 많아
+ * (구글 드라이브·내 파일이 octet-stream 이나 zip 으로 알려 줌) 흐리게 나온다. 같은 방법으로 넓힌다.
+ */
+export function needsBroadPicker(): boolean {
+  return isIOSDevice() || isAndroidApp();
+}
+
 export function isIOSDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
   return /iPad|iPhone|iPod/.test(navigator.userAgent)
@@ -31,8 +41,8 @@ const HANCOM_MIME_TYPES = [
  * (`application/octet-stream` 이 iOS 의 public.data 가 되어 모든 파일이 고를 수 있게 된다;
  * 이미지·동영상 형식이 없으므로 사진 보관함 메뉴 없이 바로 파일 창이 뜬다).
  */
-export function filePickerAccept(baseAccept: string, ios = isIOSDevice()): string {
-  if (!ios) return baseAccept;
+export function filePickerAccept(baseAccept: string, broad = needsBroadPicker()): string {
+  if (!broad) return baseAccept;
   return [baseAccept, ...HANCOM_MIME_TYPES, 'application/zip', 'application/octet-stream'].join(',');
 }
 

@@ -204,9 +204,87 @@ ${pageSizeRules}
 `;
 }
 
-export function appendPrintStyle(doc: Document, pages: PrintPage[]): void {
+/** [갤럭시탭 fix49] 인쇄 미리보기에서 고르는 용지 배치. 'original' 은 예전과 똑같다. */
+export type SheetLayout = 'original' | 'a4-fit' | 'a4-2up';
+
+interface Sheet { widthMm: number; heightMm: number; items: { page: PrintPage; left: number; top: number; scale: number }[] }
+
+/** 쪽들을 A4 용지에 똑바로 놓는다(아이패드 인쇄 배치 pdf-page-layout.ts 의 planSheet 와 같은 규칙). */
+export function planPrintSheets(pages: PrintPage[], layout: Exclude<SheetLayout, 'original'>): Sheet[] {
+  const sheets: Sheet[] = [];
+  for (let i = 0; i < pages.length;) {
+    const first = pages[i];
+    const wide = first.widthMm > first.heightMm;
+    let w = 210;
+    let h = 297;
+    let slots = [{ x: 0, y: 0, w: 210, h: 297 }];
+    if (layout === 'a4-2up') {
+      if (wide) slots = [{ x: 0, y: 0, w: 210, h: 148.5 }, { x: 0, y: 148.5, w: 210, h: 148.5 }];
+      else {
+        w = 297;
+        h = 210;
+        slots = [{ x: 0, y: 0, w: 148.5, h: 210 }, { x: 148.5, y: 0, w: 148.5, h: 210 }];
+      }
+    }
+    const items = pages.slice(i, i + slots.length).map((page, k) => {
+      const s = slots[k];
+      const scale = Math.min(s.w / page.widthMm, s.h / page.heightMm);
+      return {
+        page,
+        scale,
+        left: s.x + (s.w - page.widthMm * scale) / 2,
+        top: s.y + (s.h - page.heightMm * scale) / 2,
+      };
+    });
+    sheets.push({ widthMm: w, heightMm: h, items });
+    i += slots.length;
+  }
+  return sheets;
+}
+
+function sheetStyleText(landscape: boolean): string {
+  const [w, h] = landscape ? [297, 210] : [210, 297];
+  // 용지 높이를 0.2mm 줄여 반올림 오차로 빈 용지가 하나 더 나오지 않게 한다.
+  return `
+@page rhwp-sheet { size: ${w}mm ${h}mm; margin: 0; }
+.rhwp-sheet { page: rhwp-sheet; position: relative; width: ${w}mm; height: ${h - 0.2}mm; overflow: hidden; background: #fff; break-after: page; page-break-after: always; flex: none; }
+.rhwp-sheet:last-child { break-after: auto; page-break-after: auto; }
+.rhwp-sheet > .page { page: auto; position: absolute; transform-origin: 0 0; break-after: auto; page-break-after: auto; box-shadow: none; }
+@media screen { .rhwp-sheet { box-shadow: 0 2px 8px rgba(0,0,0,0.15); } }
+`;
+}
+
+/** 인쇄할 쪽을 본문에 넣는다. 배치를 고르지 않았으면 쪽을 그대로 이어 붙인다. */
+export function appendPrintPages(
+  doc: Document,
+  container: HTMLElement | DocumentFragment,
+  pages: PrintPage[],
+  layout: SheetLayout = 'original',
+): void {
+  if (layout === 'original') {
+    for (const page of pages) appendSvgPage(doc, container, page);
+    return;
+  }
+  for (const sheet of planPrintSheets(pages, layout)) {
+    const el = doc.createElement('div');
+    el.className = 'rhwp-sheet';
+    for (const { page, left, top, scale } of sheet.items) {
+      appendSvgPage(doc, el, page);
+      const child = el.lastElementChild as HTMLElement;
+      child.style.left = `${left}mm`;
+      child.style.top = `${top}mm`;
+      child.style.transform = `scale(${scale})`;
+    }
+    container.appendChild(el);
+  }
+}
+
+export function appendPrintStyle(doc: Document, pages: PrintPage[], layout: SheetLayout = 'original'): void {
   const style = doc.createElement('style');
   style.textContent = buildPrintStyleText(pages);
+  if (layout !== 'original' && pages.length) {
+    style.textContent += sheetStyleText(planPrintSheets(pages, layout)[0].widthMm > 210);
+  }
   doc.head.appendChild(style);
 }
 

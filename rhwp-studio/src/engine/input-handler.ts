@@ -1,3 +1,5 @@
+import { installAndroidIme } from './android-ime';
+import { isAndroidApp } from '../core/app-platform';
 import { IosCaretTrackpad } from './ios-caret-trackpad';
 import { executeFormButton, applyFormActionPlan } from './input-handler-form-action';
 import { assertFormActionsEnabled } from '../core/form-action-policy.ts';
@@ -618,6 +620,7 @@ export class InputHandler {
   private onMouseMoveBound: (e: MouseEvent) => void;
   private onMouseUpBound: (e: MouseEvent) => void;
   private onF11InterceptBound: (e: KeyboardEvent) => void;
+  private onAndroidPointerDownBound: (() => void) | null = null;
 
   constructor(
     private container: HTMLElement,
@@ -707,6 +710,9 @@ export class InputHandler {
       this.textarea.setAttribute('spellcheck', 'false');
       this.textarea.setAttribute('aria-label', '문서 편집 입력');
       inputHost.appendChild(this.textarea);
+      // [갤럭시탭 fix49] 화면 키보드의 지우기·줄바꿈을 받고, 다른 곳을 누르면 조합을 먼저 끝낸다.
+      // 아래 편집기 처리기보다 먼저 붙여야 한다. 아이패드(_isIOS)와 PC 는 이 길을 타지 않는다.
+      if (isAndroidApp()) this.setupAndroidInput(this.textarea);
     }
 
     this.onClickBound = this.onClick.bind(this);
@@ -3870,6 +3876,37 @@ export class InputHandler {
     this._iosTrackpad?.scheduleMirror();
   }
 
+  /** [갤럭시탭 fix49] 안드로이드 입력칸 준비(engine/android-ime.ts). */
+  private setupAndroidInput(textarea: HTMLTextAreaElement): void {
+    // 화면 밖(-9999px)의 작은 글자 칸은 크롬이 초점을 줄 때 확대·이동하려 들 수 있어 화면 안에 둔다.
+    textarea.style.cssText =
+      'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;padding:0;border:0;' +
+      'font-size:16px;resize:none;pointer-events:none;';
+    installAndroidIme(textarea, {
+      isComposing: () => this.isComposing,
+      pressKey: (key) => {
+        const keyCode = key === 'Backspace' ? 8 : 13;
+        textarea.dispatchEvent(new KeyboardEvent('keydown', {
+          key, code: key, keyCode, which: keyCode, bubbles: true, cancelable: true,
+        }));
+      },
+    });
+    this.onAndroidPointerDownBound = () => this.finishImeComposition();
+    document.addEventListener('pointerdown', this.onAndroidPointerDownBound, true);
+  }
+
+  /**
+   * [갤럭시탭 fix49] 화면 키보드는 낱말을 확정할 때까지 조합을 이어 간다. 그대로 다른 곳을 눌러
+   * 캐럿을 옮기면 다음 글자가 조합을 시작한 옛 자리에 들어간다. 그래서 화면을 누르는 순간 조합을
+   * 끝낸다. 초점을 뗐다 바로 다시 주면 브라우저가 키보드의 조합 상태까지 함께 새로 고친다.
+   */
+  finishImeComposition(): void {
+    if (!this.isComposing || !isAndroidApp()) return;
+    if (document.activeElement !== this.textarea) return;
+    this.textarea.blur();
+    this.textarea.focus({ preventScroll: true });
+  }
+
   /** textarea에 포커스를 설정한다 (iOS 호환) */
   private focusTextarea(): void {
     if (document.querySelector('.modal-overlay')) return;
@@ -5095,6 +5132,7 @@ export class InputHandler {
     this._iosExpectedCaretKey = null;
     this._iosRequiresFullRefresh = false;
     document.removeEventListener('keydown', this.onF11InterceptBound, true);
+    if (this.onAndroidPointerDownBound) document.removeEventListener('pointerdown', this.onAndroidPointerDownBound, true);
     this.container.removeEventListener('mousedown', this.onClickBound);
     this.container.removeEventListener('dblclick', this.onDblClickBound);
     this.container.removeEventListener('contextmenu', this.onContextMenuBound);

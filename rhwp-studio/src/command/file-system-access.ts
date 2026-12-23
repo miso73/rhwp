@@ -127,11 +127,12 @@ async function assertValidSaveHandle(
   }
 }
 
-export async function pickOpenFileHandle(windowLike: FileSystemWindowLike, pdfImportEnabled = false): Promise<FileSystemFileHandleLike | null> {
+/** `anyFile` 이면 형식으로 거르지 않는다(갤럭시탭: hwp·hwpx 가 흐리게 나와 못 고르는 일을 막는다). */
+export async function pickOpenFileHandle(windowLike: FileSystemWindowLike, pdfImportEnabled = false, anyFile = false): Promise<FileSystemFileHandleLike | null> {
   if (!canUseOpenFilePicker(windowLike)) return null;
 
   try {
-    const handles = await windowLike.showOpenFilePicker!({
+    const handles = await windowLike.showOpenFilePicker!(anyFile ? { multiple: false } : {
       excludeAcceptAllOption: true,
       multiple: false,
       types: pdfImportEnabled
