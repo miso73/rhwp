@@ -1,5 +1,6 @@
 import { installPageOutline } from '@/view/page-outline';
 import { installAppUpdateNotice } from '@/view/app-update-notice';
+import { installOfflineReady } from '@/view/offline-ready';
 import { installIosTouchBridge } from '@/engine/ios-touch-bridge';
 import { installIosFocusKeeper } from '@/engine/ios-focus-keeper';
 import { installIosCursorPad } from '@/view/ios-cursor-pad';
@@ -352,6 +353,7 @@ const dispatcher = new CommandDispatcher(registry, commandServices, eventBus);
 (window as any).__dispatcher = dispatcher; // iPad 수정판 점검용
 // iPad 수정판: 새 수정판을 받으면 「지금 적용」 알림(홈 화면 앱은 당겨서 새로 고침이 없다).
 installAppUpdateNotice({ confirmLeave: () => canReplaceCurrentDocument() });
+installOfflineReady();
 
 // 자동화 표면 — 외부 JavaScript 가 커맨드·메뉴를 다루는 자리. 실행은 메뉴·툴바·키보드와 같은
 // dispatcher 를 타므로 게이트가 갈리지 않는다. 메뉴 컨테이너는 이 시점에 아직 없을 수 있어

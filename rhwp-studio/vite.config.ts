@@ -27,6 +27,16 @@ const withHwpctrl = process.env.RHWP_WITHOUT_HWPCTRL !== '1';
 const withAi = process.env.RHWP_WITHOUT_AI !== '1';
 const desktopPublicDir = process.env.RHWP_DESKTOP_PUBLIC_DIR;
 
+/** 오프라인에 꼭 필요한 편집 엔진 WASM(빌드 결과 기준 경로). */
+const ENGINE_WASM_GLOB = 'assets/rhwp_bg-*.wasm';
+
+function requireEngineWasm<T extends { url: string }>(manifest: T[]): { manifest: T[]; warnings: string[] } {
+  if (!manifest.some(({ url }) => /^assets\/rhwp_bg-[^/]+\.wasm$/.test(url))) {
+    throw new Error(`오프라인 저장 목록에 편집 엔진(${ENGINE_WASM_GLOB})이 없습니다.`);
+  }
+  return { manifest, warnings: [] };
+}
+
 export default defineConfig({
   publicDir: desktopPublicDir,
   define: {
@@ -181,10 +191,14 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // WASM (~12 MB) is kept out of precache to avoid blocking SW installation;
-        // CacheFirst at runtime still gives offline access after the first load.
-        globPatterns: ['**/*.{js,css,html,png,svg,ico,woff,woff2,ttf,otf}'],
-        maximumFileSizeToCacheInBytes: 20 * 1024 * 1024,
+        // [수정판 fix50] 편집 엔진 WASM 도 앱 파일과 함께 미리 저장한다. 예전에는 두 번째로 열 때부터,
+        // 그것도 30일 기한으로만 저장되어 한 번만 열었거나 한 달이 지나면 오프라인에서 열리지 않았다.
+        // 새 수정판으로 바뀔 때도 새 WASM 까지 다 받은 뒤에야 넘겨받으므로 앱과 엔진의 판이 어긋나지 않는다.
+        // 이름에 해시가 붙은 것만 고른다 — public/ 의 rhwp_bg.wasm 은 같은 파일의 사본이라 넣지 않는다.
+        globPatterns: ['**/*.{js,css,html,png,svg,ico,woff,woff2,ttf,otf}', ENGINE_WASM_GLOB],
+        maximumFileSizeToCacheInBytes: 64 * 1024 * 1024,
+        // 크기 제한을 넘은 파일은 경고만 남기고 목록에서 빠진다. 엔진이 빠진 채 배포되지 않게 빌드를 멈춘다.
+        manifestTransforms: [requireEngineWasm],
         runtimeCaching: [
           {
             // [#9804 후속] 눈누(projectnoonnu) 등 jsDelivr CDN 글꼴 — 함초롬바탕·함초롬돋움 등.
@@ -195,15 +209,18 @@ export default defineConfig({
             options: {
               cacheName: 'cdn-font-cache',
               cacheableResponse: { statuses: [0, 200] },
-              expiration: { maxEntries: 200, maxAgeSeconds: 365 * 24 * 60 * 60 },
+              // 주소에 판 번호가 있어 내용이 바뀌지 않는다. 기한을 두면 오프라인에서 갑자기 고딕으로 바뀐다.
+              expiration: { maxEntries: 200 },
             },
           },
           {
+            // 엔진 말고 골라 쓸 때만 받는 WASM(CanvasKit). 이름에 해시가 있어 기한이 필요 없다.
+            // 예전 'wasm-cache' 는 엔진이 판마다 쌓여 있어 이름을 바꾸고 앱이 지운다(offline-ready.ts).
             urlPattern: /\.wasm$/,
             handler: 'CacheFirst',
             options: {
-              cacheName: 'wasm-cache',
-              expiration: { maxEntries: 5, maxAgeSeconds: 30 * 24 * 60 * 60 },
+              cacheName: 'optional-wasm-cache',
+              expiration: { maxEntries: 2 },
             },
           },
         ],

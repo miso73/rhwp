@@ -14,10 +14,14 @@
  */
 import { FONT_RULE_WEBFONT_ENTRIES } from '@/core/font-rule-runtime';
 import { isTouchApp } from '@/core/app-platform';
+import { showToast } from '@/ui/toast';
+import { whenOfflineManaged } from './offline-ready';
 
 /** 시작할 때 조용히 받아 두는 기본 글꼴(문서 기본 서체). */
 const CORE_FACES = ['함초롬바탕', '함초롬돋움', 'HCR Batang', 'HCR Dotum', 'HCRDotum', '한컴바탕', '한컴돋움'];
 const STARTUP_DELAY_MS = 4000;
+/** 「모두 받기」를 눌렀을 때 앱 파일 저장이 끝나기를 기다리는 시간. */
+const MANAGED_WAIT_MS = 120_000;
 
 function externalFiles(filter?: (name: string) => boolean): string[] {
   const set = new Set<string>();
@@ -81,6 +85,14 @@ async function downloadAll(): Promise<void> {
   }
   running = true;
   try {
+    // [fix50] 처음 연 화면은 앱 파일 저장이 끝나기 전까지 받은 글꼴이 저장되지 않는다.
+    if ('serviceWorker' in navigator && !navigator.serviceWorker.controller) {
+      toast('앱 파일을 먼저 저장하는 중…');
+      if (!await whenOfflineManaged(navigator.serviceWorker, MANAGED_WAIT_MS)) {
+        toast('앱 파일 저장이 아직 끝나지 않았습니다. 앱을 닫았다가 다시 연 뒤 눌러 주세요.', 6000);
+        return;
+      }
+    }
     const files = externalFiles();
     toast(`오프라인용 글꼴 받는 중… 0/${files.length}`);
     const { ok, fail } = await warm(files, (d, t) => toast(`오프라인용 글꼴 받는 중… ${d}/${t}`));
@@ -111,9 +123,21 @@ export function installIosFontOffline(): void {
   if (!isTouchApp()) return; // iPad 와 갤럭시탭
   addMenuItem();
   if (!('serviceWorker' in navigator)) return;
+  const sw = navigator.serviceWorker;
+  const firstOpen = !sw.controller;
   setTimeout(() => {
-    if (!navigator.onLine) return;
-    const core = new Set(CORE_FACES);
-    void warm(externalFiles((n) => core.has(n)));
+    void (async () => {
+      // [fix50] 처음 열었을 때는 앱 파일 저장이 끝난 뒤에 받아야 글꼴도 저장된다.
+      await whenOfflineManaged(sw);
+      if (!navigator.onLine) return;
+      const core = new Set(CORE_FACES);
+      const { fail } = await warm(externalFiles((n) => core.has(n)));
+      if (!firstOpen) return;
+      showToast({
+        message: fail === 0
+          ? '오프라인 준비가 끝났습니다.\n이제 인터넷이 없어도 이 앱을 열 수 있습니다.'
+          : '이제 인터넷이 없어도 이 앱을 열 수 있습니다.\n기본 글꼴 일부는 받지 못해, 다음에 인터넷에 연결해 열면 다시 받습니다.',
+      });
+    })();
   }, STARTUP_DELAY_MS);
 }
