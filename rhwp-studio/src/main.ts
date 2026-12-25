@@ -1,5 +1,6 @@
 import { installPageOutline } from '@/view/page-outline';
 import { installAppUpdateNotice } from '@/view/app-update-notice';
+import { installAppKeyboard } from '@/view/app-keyboard';
 import { installOfflineReady } from '@/view/offline-ready';
 import { installIosTouchBridge } from '@/engine/ios-touch-bridge';
 import { installIosFocusKeeper } from '@/engine/ios-focus-keeper';
@@ -1315,6 +1316,26 @@ function setupZoomControls(): void {
     const ih = inputHandler as any;
     if (!ih?.onKeyDown) return;
     ih.onKeyDown(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }));
+  });
+  // [fix52] iPad 앱 키보드 — 전체와 유동형 사이의 중간 크기.
+  installAppKeyboard({
+    editor: () => ((inputHandler as any)?.textarea as HTMLElement | undefined) ?? null,
+    hasSelection: () => !!(inputHandler as any)?.cursor?.hasSelection?.(),
+    sessionOpen: () => !!(inputHandler as any)?._iosAnchor,
+    pressKey: (key) => {
+      const keyCode = ({ Backspace: 8, Enter: 13 } as Record<string, number>)[key] ?? 0;
+      (inputHandler as any)?.onKeyDown?.(new KeyboardEvent('keydown', { key, code: key, keyCode, which: keyCode, bubbles: true, cancelable: true }));
+    },
+    undo: () => {
+      if (!inputHandler?.canUndo()) return;
+      inputHandler.performUndo();
+      inputHandler.resetIosInputSession();
+    },
+    redo: () => {
+      if (!inputHandler?.canRedo()) return;
+      inputHandler.performRedo();
+      inputHandler.resetIosInputSession();
+    },
   });
   // [#9804 후속] iPad 오프라인 글꼴 — CDN 글꼴(함초롬바탕 등)을 미리 받아 두고, 도구 메뉴에 '모두 받기'.
   installIosFontOffline();

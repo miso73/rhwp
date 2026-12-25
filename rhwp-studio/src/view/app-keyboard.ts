@@ -1,0 +1,393 @@
+/**
+ * [수정판 fix52] iPad 앱 키보드 — 전체 키보드와 유동형 사이의 중간 크기 화면 키보드.
+ *
+ * iPad 키보드의 크기는 웹 앱이 바꿀 수 없다. 켜면 편집 칸에 inputmode="none" 을 주어 iPad 키보드가
+ * 올라오지 않게 하고, 앱이 그린 키보드를 문서 위에 띄운다. 글자는 편집 칸에 넣어(insertText) 지금까지의
+ * iPad 입력 길(input-handler-text.ts)을 그대로 타게 한다 — 저장·되돌리기·표 안 입력이 따로 없다.
+ *
+ *  - 처음 크기는 화면 폭의 7할(11인치에서 세로 화면 키보드만 한 폭). 크기·자리는 가로·세로 따로 기억한다.
+ *  - 문서 편집 칸에 초점이 있을 때만 보인다. 대화상자 입력칸에서는 iPad 키보드가 나온다.
+ *  - 매직 키보드를 치면 숨는다. 오른쪽 아래 단추로 다시 부른다.
+ *  - 갤럭시탭·PC 에서는 아무것도 하지 않는다.
+ */
+import { HangulComposer, isJamo } from '../engine/hangul-composer';
+import { isIosApp } from '../core/app-platform';
+
+export interface AppKeyboardHost {
+  editor(): HTMLElement | null;
+  /** 앞서 넣은 글자를 이어 고칠 수 있는가(입력 세션이 살아 있는가). */
+  sessionOpen(): boolean;
+  hasSelection(): boolean;
+  pressKey(key: string): void;
+  undo(): void;
+  redo(): void;
+}
+
+type Mode = 'ko' | 'en' | 'sym';
+interface Key { id: string; w: number; label?: string }
+
+const ROWS: Record<Mode, string[]> = {
+  ko: ['ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ', 'ㅁㄴㅇㄹㅎㅗㅓㅏㅣ', 'ㅋㅌㅊㅍㅠㅜㅡ'],
+  en: ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'],
+  sym: ['()[]{}<>「」', '@#%&*+-=/', ':;~…·—_'],
+};
+const KO_SHIFT: Record<string, string> = { ㅂ: 'ㅃ', ㅈ: 'ㅉ', ㄷ: 'ㄸ', ㄱ: 'ㄲ', ㅅ: 'ㅆ', ㅐ: 'ㅒ', ㅔ: 'ㅖ' };
+const COLS = 11.4;
+const STORE = 'rhwp.appkbd';
+const HEAD = 38;
+const REPEAT_DELAY_MS = 400;
+const REPEAT_MS = 65;
+const REPEATS = new Set(['back', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+
+function layout(mode: Mode): Key[][] {
+  const chars = (s: string): Key[] => Array.from(s).map((id) => ({ id, w: 1 }));
+  const [a, b, c] = ROWS[mode];
+  return [
+    [...chars('1234567890'), { id: 'back', w: 1.4, label: '⌫' }],
+    [...chars(a), { id: '"', w: 1.4 }],
+    [{ id: '', w: 0.4 }, ...chars(b), { id: 'enter', w: 2, label: '↵' }],
+    [{ id: 'shift', w: 1.4, label: '⇧' }, ...chars(c), ...chars(',.?')],
+    [{ id: 'sym', w: 1.4, label: mode === 'sym' ? '가' : '#+=' }, { id: 'lang', w: 1.4, label: '한/영' }, { id: ' ', w: 7.2, label: mode === 'en' ? 'English' : '한글' }, { id: 'hide', w: 1.4, label: '⌄' }],
+  ];
+}
+
+interface Box { x: number; y: number; w: number; h: number }
+
+/** 저장된 자리·크기를 지금 화면에 맞춘다. 저장된 것이 없으면 가운데 아래. */
+export function fitBox(saved: Partial<Box> | null, vw: number, vh: number): Box {
+  const clamp = (n: number, lo: number, hi: number) => Math.round(Math.max(lo, Math.min(hi, n)));
+  const w = clamp(saved?.w ?? (vw > vh ? vw * 0.7 : vw - 16), Math.min(460, vw - 16), vw - 16);
+  const h = clamp(saved?.h ?? w * 0.4, 220, vh * 0.6);
+  return { w, h, x: clamp(saved?.x ?? (vw - w) / 2, 8, vw - w - 8), y: clamp(saved?.y ?? vh - h - 28, 60, vh - h - 8) };
+}
+
+const CSS = `
+#rhwp-appkbd,#rhwp-appkbd-open{display:none;position:fixed;z-index:900;box-sizing:border-box;touch-action:none;
+ -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:system-ui,-apple-system,sans-serif;color:#fff}
+#rhwp-appkbd.on{display:flex;flex-direction:column;padding:4px 8px 8px;border-radius:16px;background:#2c2c30;
+ box-shadow:0 6px 26px rgba(0,0,0,.38)}
+#rhwp-appkbd .akh{display:flex;align-items:center;gap:6px;height:${HEAD - 4}px;flex:none}
+#rhwp-appkbd .akr{display:flex;flex:1;min-height:0}
+#rhwp-appkbd .akk{display:flex;padding:3px;box-sizing:border-box;min-width:0}
+#rhwp-appkbd .akk>span{flex:1;display:flex;align-items:center;justify-content:center;border-radius:7px;background:rgba(255,255,255,.2);
+ font-size:21px;white-space:nowrap;overflow:hidden}
+#rhwp-appkbd .akk.fn>span{background:rgba(255,255,255,.1);font-size:16px}
+#rhwp-appkbd .akk.blank>span{background:none}
+#rhwp-appkbd .akk.lit>span{background:#e8e8ec;color:#111}
+#rhwp-appkbd .akk.down>span{background:#0a84ff;color:#fff}
+#rhwp-appkbd .akb{min-width:38px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:7px;font-size:16px;
+ background:rgba(255,255,255,.1);padding:0 8px;box-sizing:border-box;white-space:nowrap}
+#rhwp-appkbd .akb.down{background:#0a84ff}
+#rhwp-appkbd .akb.txt{font-size:13px}
+#rhwp-appkbd .akm{flex:1;height:100%;display:flex;align-items:center;justify-content:center;min-width:60px}
+#rhwp-appkbd .akm::before{content:'';width:72px;height:5px;border-radius:3px;background:rgba(255,255,255,.45)}
+#rhwp-appkbd-open.on{display:flex;align-items:center;justify-content:center;right:14px;bottom:44px;height:40px;padding:0 14px;
+ border-radius:20px;background:rgba(44,44,48,.92);font-size:14px;box-shadow:0 2px 10px rgba(0,0,0,.3)}
+html.rhwp-appkbd-up #scroll-container::after{content:'';display:block;height:var(--rhwp-appkbd-room,0px)}
+`;
+
+export function installAppKeyboard(host: AppKeyboardHost): void {
+  if (!isIosApp()) return;
+  const root = document.documentElement;
+  const composer = new HangulComposer();
+  let mode: Mode = 'ko';
+  let letters: Mode = 'ko';
+  let shift = 0; // 0 없음, 1 한 글자, 2 잠금
+  let shiftAt = 0;
+  let hardware = false;
+  let store: { on?: boolean; land?: Box; port?: Box } = {};
+  try { store = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch { /* 처음 */ }
+  const save = () => { try { localStorage.setItem(STORE, JSON.stringify(store)); } catch { /* 이번에만 쓴다 */ } };
+
+  const style = document.createElement('style');
+  style.textContent = CSS;
+  const panel = document.createElement('div');
+  panel.id = 'rhwp-appkbd';
+  panel.setAttribute('role', 'group');
+  panel.setAttribute('aria-label', '앱 키보드');
+  const opener = document.createElement('div');
+  opener.id = 'rhwp-appkbd-open';
+  opener.setAttribute('role', 'button');
+  opener.textContent = '⌨ 앱 키보드';
+  document.head.appendChild(style);
+  document.body.append(panel, opener);
+
+  // ── 글자 넣기 ──
+  /** 마지막으로 넣은 뒤의 입력칸 글. 달라졌으면 캐럿이 옮겨졌거나 다른 편집이 끼어든 것이다. */
+  let lastText: string | null = null;
+  const put = (text: string, replaceLast: boolean) => {
+    const ed = host.editor();
+    const sel = document.getSelection();
+    if (!ed || !sel || document.activeElement !== ed) return;
+    if (replaceLast) sel.modify('extend', 'backward', 'character');
+    if (text) document.execCommand('insertText', false, text); else document.execCommand('delete');
+    lastText = ed.textContent;
+  };
+  const continuing = () => {
+    if (composer.composing && !(host.sessionOpen() && host.editor()?.textContent === lastText)) composer.reset();
+    return composer.composing;
+  };
+  /** 블록을 지운 뒤 입력칸을 다시 까는 동안 들어온 키. */
+  let waiting: (() => void)[] | null = null;
+  const type = (ch: string) => {
+    if (waiting) { waiting.push(() => type(ch)); return; }
+    if (host.hasSelection()) {
+      // 블록은 새 글자로 바꾼다. 지운 뒤 입력칸이 다시 깔린 다음에 넣어야 조합이 끊기지 않는다.
+      composer.reset();
+      host.pressKey('Backspace');
+      if (!host.hasSelection()) {
+        waiting = [() => type(ch)];
+        setTimeout(() => { const run = waiting ?? []; waiting = null; for (const f of run) f(); }, 20);
+        return;
+      }
+    }
+    const joined = continuing();
+    if (isJamo(ch)) { put(composer.input(ch), joined); return; }
+    composer.reset();
+    put(ch, false);
+  };
+  const press = (id: string) => {
+    if (waiting) { waiting.push(() => press(id)); return; }
+    if (id === 'back') {
+      if (continuing()) put(composer.back(), true);
+      else host.pressKey('Backspace');
+      return;
+    }
+    composer.reset();
+    if (id === 'enter') host.pressKey('Enter');
+    else if (id === 'undo') host.undo();
+    else if (id === 'redo') host.redo();
+    else host.pressKey(id);
+  };
+
+  // ── 그리기 ──
+  const face = (id: string): string => {
+    if (!shift || id.length !== 1) return id;
+    if (mode === 'ko') return KO_SHIFT[id] ?? (id === '?' ? '!' : id);
+    if (mode === 'en') return id === '?' ? '!' : id.toUpperCase();
+    return id;
+  };
+  const keysBox = document.createElement('div');
+  keysBox.style.cssText = 'flex:1;display:flex;flex-direction:column;min-height:0';
+  const draw = () => {
+    keysBox.replaceChildren(...layout(mode).map((row) => {
+      const r = document.createElement('div');
+      r.className = 'akr';
+      for (const k of row) {
+        const el = document.createElement('div');
+        el.className = `akk${k.label && k.id !== ' ' ? ' fn' : ''}${k.id ? '' : ' blank'}`;
+        el.style.width = `${(k.w / COLS) * 100}%`;
+        el.dataset.id = k.id;
+        const s = document.createElement('span');
+        s.textContent = k.label ?? face(k.id);
+        if (k.id === ' ') s.style.fontSize = '14px';
+        if (k.id === 'shift') { if (shift) el.classList.add('lit'); if (shift === 2) s.textContent = '⇪'; }
+        el.appendChild(s);
+        r.appendChild(el);
+      }
+      return r;
+    }));
+  };
+  const head = document.createElement('div');
+  head.className = 'akh';
+  const button = (id: string, text: string, title: string, cls = '') => {
+    const b = document.createElement('div');
+    b.className = `akb ${cls}`;
+    b.dataset.id = id;
+    b.textContent = text;
+    b.setAttribute('role', 'button');
+    b.setAttribute('aria-label', title);
+    return b;
+  };
+  const grip = document.createElement('div');
+  grip.className = 'akm';
+  grip.setAttribute('aria-label', '끌어서 옮기기');
+  head.append(
+    button('undo', '↶', '되돌리기'), button('redo', '↷', '다시 실행'), button('system', 'iPad 키보드', 'iPad 키보드로 바꾸기', 'txt'), grip,
+    button('ArrowLeft', '◀', '왼쪽'), button('ArrowUp', '▲', '위'), button('ArrowDown', '▼', '아래'), button('ArrowRight', '▶', '오른쪽'),
+    button('size', '⤢', '끌어서 크기 바꾸기'),
+  );
+  panel.append(head, keysBox);
+  draw();
+
+  // ── 자리와 크기 ──
+  let box: Box = fitBox(null, innerWidth, innerHeight);
+  const slot = () => (innerWidth > innerHeight ? 'land' : 'port') as 'land' | 'port';
+  const place = (b: Box) => {
+    box = b;
+    Object.assign(panel.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
+    root.style.setProperty('--rhwp-appkbd-room', `${Math.max(0, innerHeight - b.y)}px`);
+  };
+  const replace = () => place(fitBox(store[slot()] ?? null, innerWidth, innerHeight));
+
+  /** 문서 캐럿이 키보드에 가리면 문서를 밀어 보이게 한다. */
+  const reveal = () => {
+    if (!panel.classList.contains('on')) return;
+    const sc = document.getElementById('scroll-container');
+    const c = sc?.querySelector('.caret')?.getBoundingClientRect();
+    if (!sc || !c || !c.height) return;
+    // 캐럿이 키보드 옆에 있어도 그 줄을 치다 보면 키보드 뒤로 들어가므로 높이만 본다.
+    if (c.bottom < box.y || c.top > box.y + box.h) return;
+    const top = sc.getBoundingClientRect().top;
+    const goal = box.y - 16;
+    if (goal - top > c.height + 8) sc.scrollTop += c.bottom - goal;
+    else sc.scrollTop -= box.y + box.h + 16 - c.top;
+  };
+  const revealSoon = () => { for (const ms of [30, 180]) setTimeout(reveal, ms); };
+
+  // ── 보이기와 전환 ──
+  const refresh = () => {
+    const ed = host.editor();
+    if (ed) {
+      if (store.on) ed.setAttribute('inputmode', 'none');
+      else if (ed.getAttribute('inputmode') === 'none') ed.setAttribute('inputmode', 'text');
+    }
+    const editing = !!store.on && !!ed && document.activeElement === ed;
+    const show = editing && !hardware;
+    if (show !== panel.classList.contains('on')) {
+      panel.classList.toggle('on', show);
+      root.classList.toggle('rhwp-appkbd-up', show);
+      composer.reset();
+      if (show) { replace(); revealSoon(); }
+    }
+    opener.classList.toggle('on', editing && hardware);
+  };
+  /** inputmode 는 초점을 새로 받을 때 적용된다. 손가락을 뗀 때 불러야 iPad 가 키보드를 올려 준다. */
+  const setOn = (on: boolean) => {
+    store.on = on;
+    hardware = false;
+    save();
+    const ed = host.editor();
+    refresh();
+    if (ed) { ed.blur(); ed.focus({ preventScroll: true }); }
+    refresh();
+    label();
+  };
+  document.addEventListener('focusin', () => setTimeout(refresh, 0), true);
+  document.addEventListener('focusout', () => setTimeout(refresh, 0), true);
+  window.addEventListener('resize', () => { if (panel.classList.contains('on')) { replace(); revealSoon(); } });
+  document.getElementById('scroll-container')?.addEventListener('pointerup', () => setTimeout(reveal, 250), { passive: true });
+  // iPad 키보드를 올리지 않는 동안의 진짜 키 입력은 모두 매직 키보드에서 온다.
+  window.addEventListener('keydown', (e) => {
+    if (!e.isTrusted || !store.on || hardware) return;
+    hardware = true;
+    composer.reset();
+    refresh();
+  }, true);
+
+  // ── 누르기 ── (여러 손가락을 따로 다룬다. 닿는 순간 넣어 빨리 쳐도 빠지지 않게 한다)
+  const stop = (e: Event) => { if (e.cancelable) e.preventDefault(); };
+  for (const el of [panel, opener]) {
+    el.addEventListener('touchstart', stop, { passive: false });
+    el.addEventListener('touchmove', stop, { passive: false });
+    el.addEventListener('mousedown', stop);
+  }
+  opener.addEventListener('pointerup', () => { hardware = false; refresh(); });
+
+  const nearest = (x: number, y: number): HTMLElement | null => {
+    let best: HTMLElement | null = null;
+    let min = Infinity;
+    for (const el of keysBox.querySelectorAll<HTMLElement>('.akk:not(.blank)')) {
+      const r = el.getBoundingClientRect();
+      const d = Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+      if (d < min) { min = d; best = el; }
+    }
+    return best;
+  };
+  const held = new Map<number, { el: HTMLElement; id: string; timer?: ReturnType<typeof setTimeout> }>();
+  let drag: { id: number; kind: 'move' | 'size'; x: number; y: number; from: Box } | null = null;
+
+  const act = (id: string) => {
+    if (id === 'shift') {
+      const now = performance.now();
+      shift = shift === 0 ? 1 : shift === 1 && now - shiftAt < 350 ? 2 : 0;
+      shiftAt = now;
+      draw();
+    } else if (id === 'sym') { mode = mode === 'sym' ? letters : 'sym'; shift = 0; draw(); }
+    else if (id === 'lang') { letters = letters === 'ko' ? 'en' : 'ko'; mode = letters; shift = 0; composer.reset(); draw(); }
+    else if (id === 'hide' || id === 'system') { /* 손가락을 뗄 때 */ }
+    else if (id.length === 1) {
+      type(face(id));
+      if (shift === 1) { shift = 0; draw(); }
+      revealSoon();
+    } else { press(id); revealSoon(); }
+  };
+
+  panel.addEventListener('pointerdown', (e) => {
+    stop(e);
+    const t = e.target as HTMLElement;
+    const b = t.closest<HTMLElement>('.akb');
+    const kind = t.closest('.akm') ? 'move' : b?.dataset.id === 'size' ? 'size' : null;
+    if (kind) {
+      if (!drag) drag = { id: e.pointerId, kind, x: e.clientX, y: e.clientY, from: box };
+      try { panel.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
+      return;
+    }
+    const el = b ?? (keysBox.contains(t) || t === panel ? nearest(e.clientX, e.clientY) : null);
+    const id = el?.dataset.id;
+    if (!el || !id) return;
+    el.classList.add('down');
+    const h: { el: HTMLElement; id: string; timer?: ReturnType<typeof setTimeout> } = { el, id };
+    held.set(e.pointerId, h);
+    act(id);
+    if (REPEATS.has(id)) {
+      const again = () => { act(id); h.timer = setTimeout(again, REPEAT_MS); };
+      h.timer = setTimeout(again, REPEAT_DELAY_MS);
+    }
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    const f = drag.from;
+    if (drag.kind === 'move') place(fitBox({ ...f, x: f.x + dx, y: f.y + dy }, innerWidth, innerHeight));
+    else {
+      // 오른쪽 위 모서리를 끈다 — 왼쪽 아래는 제자리에 둔다.
+      const n = fitBox({ w: Math.min(f.w + dx, innerWidth - f.x - 8), h: Math.min(f.h - dy, f.y + f.h - 60), x: f.x, y: 0 }, innerWidth, innerHeight);
+      place({ ...n, x: f.x, y: f.y + f.h - n.h });
+    }
+  });
+  const release = (e: PointerEvent) => {
+    if (drag?.id === e.pointerId) {
+      drag = null;
+      store[slot()] = box;
+      save();
+      reveal();
+      return;
+    }
+    const h = held.get(e.pointerId);
+    if (!h) return;
+    held.delete(e.pointerId);
+    clearTimeout(h.timer);
+    h.el.classList.remove('down');
+    if (e.type !== 'pointerup') return;
+    if (h.id === 'system') setOn(false);
+    else if (h.id === 'hide') { composer.reset(); host.editor()?.blur(); }
+  };
+  window.addEventListener('pointerup', release);
+  window.addEventListener('pointercancel', release);
+
+  // ── 켜는 곳: 도구 메뉴와 「끌어서 이동」 막대 ──
+  const item = document.createElement('div');
+  item.className = 'md-item';
+  item.id = 'rhwp-appkbd-item';
+  item.innerHTML = '<span class="md-icon"></span><span class="md-label"></span>';
+  const label = () => { item.lastElementChild!.textContent = store.on ? 'iPad 키보드로 바꾸기' : '앱 키보드 쓰기(중간 크기)'; };
+  label();
+  item.addEventListener('click', () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    setOn(!store.on);
+  });
+  document.querySelector('.menu-item[data-menu="tool"] .menu-dropdown')?.appendChild(item);
+  const pad = document.getElementById('rhwp-cursor-pad');
+  if (pad) {
+    const b = document.createElement('div');
+    b.className = 'rcp-btn rcp-appkbd';
+    b.style.cssText = 'font-size:13px;padding:0 12px';
+    b.textContent = '앱 키보드';
+    b.setAttribute('role', 'button');
+    b.addEventListener('pointerup', () => setOn(true));
+    pad.insertBefore(b, pad.querySelector('.rcp-close'));
+  }
+  refresh();
+}
