@@ -46,3 +46,12 @@ test('좌우 분리 자판: 위 네 줄만 두벌식 왼손·오른손 사이가
     assert.ok(b.h >= 220 && b.y >= 60 && b.y + b.h <= 834 && b.gap >= 1.5 && b.gap <= 9);
   }
 });
+
+test('[fix56] 스페이스 두 번: 글자 뒤 빈칸 하나일 때만 마침표로 바꾼다', () => {
+  const src = readFileSync(new URL('../src/view/app-keyboard.ts', import.meta.url), 'utf8');
+  const from = src.indexOf('export function endsWithWordSpace');
+  const body = src.slice(from, src.indexOf('\n}', from) + 2).replace('export ', '');
+  const ok = new Function(`${stripTypeScriptTypes(body)}; return endsWithWordSpace;`)();
+  for (const t of ['한다 ', '한다\u00a0', '3 ', '”라고 했다” ']) assert.ok(ok(t), t);
+  for (const t of ['한다', '한다  ', '한다. ', '한다, ', ' ', '', '줄\n ']) assert.ok(!ok(t), JSON.stringify(t));
+});

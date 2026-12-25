@@ -134,13 +134,15 @@ export function installIosTouchSelect(host: Host): void {
   let press: { id: number; x: number; y: number; timer: ReturnType<typeof setTimeout>; held: boolean } | null = null;
   let tap = { t: 0, x: 0, y: 0, n: 0 };
   const cancelPress = () => { if (press) clearTimeout(press.timer); press = null; };
+  const onPage = (e: TouchEvent) => Array.from(e.touches).filter((t) => sc.contains(t.target as Node)).length;
   const find = (e: TouchEvent, id: number) => Array.from(e.changedTouches).find((t) => t.identifier === id);
 
   sc.addEventListener('touchstart', (e) => {
     pasteOnly = false;
-    if (e.touches.length !== 1) { cancelPress(); if (drag) endDrag(); return; }
+    // 아이패드를 쥔 손가락이 키보드나 화면 가장자리에 닿아 있을 수 있어, 문서 위의 손가락만 센다.
+    if (onPage(e) !== 1) { cancelPress(); if (drag) endDrag(); return; }
     if (!usable(host.getInputHandler()) || !(e.target as Element | null)?.closest?.('#scroll-content')) return;
-    const t = e.touches[0];
+    const t = e.changedTouches[0];
     cancelPress();
     press = {
       id: t.identifier, x: t.clientX, y: t.clientY, held: false,
@@ -193,18 +195,21 @@ export function installIosTouchSelect(host: Host): void {
       tap.n = 0;
       return;
     }
-    if (e.type !== 'touchend') return;
+    if (e.type === 'touchend' && tapped(p)) e.preventDefault();
+  };
+  /** 짧게 눌렀다 뗀 자리. 두 번째면 낱말, 세 번째면 문단을 고르고 true. */
+  const tapped = (p: { x: number; y: number }): boolean => {
     const now = Date.now();
     const near = now - tap.t < TAP_MS && Math.hypot(p.x - tap.x, p.y - tap.y) < NEAR_PX;
     tap = { t: now, x: p.x, y: p.y, n: near ? tap.n + 1 : 1 };
-    if (tap.n < 2) return;
+    if (tap.n < 2) return false;
     const ih = host.getInputHandler();
     const hit = usable(ih) ? hitAt(ih, p.x, p.y) : null;
     const w = hit && span(ih, hit, tap.n >= 3);
-    if (!w) return;
-    e.preventDefault();
+    if (!w) return false;
     select(ih, w.start, w.end);
     settle();
+    return true;
   };
   sc.addEventListener('touchend', onEnd, { passive: false });
   sc.addEventListener('touchcancel', onEnd, { passive: false });
@@ -213,9 +218,8 @@ export function installIosTouchSelect(host: Host): void {
   const style = document.createElement('style');
   style.textContent = `
 .rhwp-sel-knob,#rhwp-sel-bar{position:fixed;display:none;z-index:890;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-.rhwp-sel-knob{width:44px;height:44px;margin:-22px 0 0 -22px}
-.rhwp-sel-knob::after{content:'';position:absolute;left:14px;top:4px;width:16px;height:16px;border-radius:50%;background:#1a73e8;border:2px solid #fff;box-sizing:border-box;box-shadow:0 1px 4px rgba(0,0,0,.35)}
-.rhwp-sel-knob.start::after{top:24px}
+.rhwp-sel-knob{width:68px;height:68px;margin:-34px 0 0 -34px}
+.rhwp-sel-knob::after{content:'';position:absolute;left:25px;top:25px;width:18px;height:18px;border-radius:50%;background:#1a73e8;border:2px solid #fff;box-sizing:border-box;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 #rhwp-sel-bar{border-radius:10px;background:#2c2c30;color:#fff;font:15px system-ui,-apple-system,sans-serif;box-shadow:0 3px 14px rgba(0,0,0,.35);overflow:hidden}
 #rhwp-sel-bar>div{padding:11px 15px;white-space:nowrap;border-left:1px solid rgba(255,255,255,.14)}
 #rhwp-sel-bar>div:first-child{border-left:0}
@@ -245,6 +249,8 @@ export function installIosTouchSelect(host: Host): void {
   const stop = (e: Event) => { if (e.cancelable) e.preventDefault(); };
   for (const type of ['touchstart', 'touchmove', 'mousedown']) bar.addEventListener(type, stop, { passive: false });
 
+  /** 화면에 보이는 두 점의 가운데. */
+  const dots: ([number, number] | null)[] = [null, null];
   let byTouch = false;
   let pasteOnly = false;
   let queued = false;
@@ -268,8 +274,12 @@ export function installIosTouchSelect(host: Host): void {
     knobs.forEach((k, i) => {
       const s = spots[i];
       const show = !!s && inside(s[1] + (i ? -2 : 2));
+      dots[i] = show ? [s[0], s[1] + (i ? 9 : -9)] : null;
+      // 끄는 동안에는 잡은 점이 가려져도 없애지 않는다 — 없애면 iPad 가 손가락을 놓친다.
+      if (!show && drag) { k.style.opacity = '0'; return; }
+      k.style.opacity = '1';
       k.style.display = show ? 'block' : 'none';
-      if (show) { k.style.left = `${s[0] + (i ? 4 : -4)}px`; k.style.top = `${s[1] + (i ? 18 : -18)}px`; }
+      if (show) { k.style.left = `${s[0]}px`; k.style.top = `${s[1] + (i ? 9 : -9)}px`; }
     });
     const caret = pasteOnly && byTouch ? sc.querySelector('.caret')?.getBoundingClientRect() : null;
     const box = e ? { top: e.first.top, bottom: e.last.bottom, x: (e.first.left + e.last.right) / 2 }
@@ -299,30 +309,62 @@ export function installIosTouchSelect(host: Host): void {
     }).observe(content, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
   }
 
-  knobs.forEach((k, i) => {
+  // 손가락은 점보다 훨씬 굵어 점의 위아래·옆을 짚기 쉽다. 점 둘레를 넓게 받고, 두 점 가운데 가까운 쪽을 잡는다.
+  // 움직이기 전에는 누름으로 보아, 글 위에 겹친 자리에서도 톡톡과 캐럿 옮기기가 그대로 된다.
+  let grab: { id: number; x: number; y: number } | null = null;
+  const startGrab = (t: Touch) => {
+    const ih = host.getInputHandler();
+    const sel = ih?.cursor?.getSelectionOrdered?.();
+    const spot = ends();
+    if (!grab || !sel || !spot) return;
+    const far = dots.map((d) => (d ? Math.hypot(d[0] - grab!.x, d[1] - grab!.y) : Infinity));
+    const i = far[1] <= far[0] ? 1 : 0;
+    const r = i ? spot.last : spot.first;
+    const fixed = bare(i ? sel.start : sel.end);
+    // 손가락이 아니라 고른 글의 끝을 기준으로 옮긴다 — 잡는 순간 범위가 튀지 않는다.
+    beginDrag({
+      id: t.identifier, start: fixed, end: fixed, x: grab.x, y: grab.y,
+      dx: (i ? r.right - 1 : r.left + 1) - grab.x, dy: r.top + r.height / 2 - grab.y,
+    });
+  };
+  const onGrabMove = (e: TouchEvent) => {
+    const t = grab && find(e, grab.id);
+    if (!grab || !t) return;
+    if (e.cancelable) e.preventDefault();
+    if (!drag) {
+      if (Math.hypot(t.clientX - grab.x, t.clientY - grab.y) < 4) return;
+      startGrab(t);
+      if (!drag) return;
+    }
+    drag.x = t.clientX;
+    drag.y = t.clientY;
+    extend();
+  };
+  const onGrabEnd = (e: TouchEvent) => {
+    const g = grab;
+    if (!g || !find(e, g.id)) return;
+    if (e.cancelable) e.preventDefault();
+    grab = null;
+    if (drag) { endDrag(); tap.n = 0; return; }
+    if (e.type !== 'touchend' || tapped(g)) return;
+    const ih = host.getInputHandler();
+    const hit = usable(ih) ? hitAt(ih, g.x, g.y) : null;
+    if (!hit) return;
+    ih.cursor.clearSelection();
+    ih.cursor.moveToHit(hit);
+    ih.cursor.resetPreferredX();
+    ih.updateCaretNoScroll();
+    settle();
+  };
+  for (const k of knobs) {
     k.addEventListener('touchstart', (e) => {
       e.preventDefault();
-      const ih = host.getInputHandler();
-      const sel = ih?.cursor?.getSelectionOrdered?.();
-      const spot = ends();
-      if (!sel || !spot || e.touches.length !== 1) return;
-      const t = e.touches[0];
-      const r = i ? spot.last : spot.first;
-      // 손가락이 아니라 고른 글의 끝을 기준으로 옮긴다 — 잡는 순간 범위가 튀지 않는다.
-      const fixed = i ? sel.start : sel.end;
-      beginDrag({
-        id: t.identifier, start: fixed, end: fixed, x: t.clientX, y: t.clientY,
-        dx: (i ? r.right - 1 : r.left + 1) - t.clientX, dy: r.top + r.height / 2 - t.clientY,
-      });
+      if (grab || drag) return;
+      const t = e.changedTouches[0];
+      grab = { id: t.identifier, x: t.clientX, y: t.clientY };
     }, { passive: false });
-    k.addEventListener('touchmove', (e) => {
-      e.preventDefault();
-      const t = drag && find(e, drag.id);
-      if (!drag || !t) return;
-      drag.x = t.clientX;
-      drag.y = t.clientY;
-      extend();
-    }, { passive: false });
-    for (const type of ['touchend', 'touchcancel']) k.addEventListener(type, (e) => { stop(e); if (drag) endDrag(); }, { passive: false });
-  });
+    k.addEventListener('touchmove', onGrabMove, { passive: false });
+    k.addEventListener('touchend', onGrabEnd, { passive: false });
+    k.addEventListener('touchcancel', onGrabEnd, { passive: false });
+  }
 }

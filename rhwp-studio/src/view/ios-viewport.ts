@@ -45,8 +45,11 @@ export function installIosViewportFit(onResized: () => void): void {
     if (!zoomed && (window.scrollX !== 0 || window.scrollY !== 0)) window.scrollTo(0, 0);
     // iPadOS 가 키보드를 내린 뒤 보이는 높이를 늦게(또는 아예) 알려 주지 않는 일이 있다
     // (홈 화면 앱·하드웨어 키보드 연결 때). 입력칸에 초점이 없으면 키보드는 내려간 것이다.
+    // [fix56] 앱 키보드를 쓰는 동안(inputmode="none")에는 iPad 키보드가 없다. 돌린 뒤 남는 틀린 높이를 믿지 않는다.
+    const ownKeyboard = !android && target?.getAttribute('inputmode') === 'none';
+    if (ownKeyboard && !zoomed) h = full;
     // [fix51] 키보드가 뜬 채 돌리면 iPad 가 높이를 틀리게 알려 준다(ios-keyboard-fit.ts).
-    if (rotation && !zoomed) {
+    if (rotation && !zoomed && !ownKeyboard) {
       const now = Date.now();
       rotation.observe(root.clientWidth, now);
       const editing = target?.getAttribute('aria-label') === '문서 편집 입력';

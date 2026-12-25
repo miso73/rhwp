@@ -56,6 +56,12 @@ const REPEAT_DELAY_MS = 400;
 const REPEAT_MS = 65;
 /** 스페이스를 이만큼 옆으로 쓸면 한/영을 바꾼다. 빨리 칠 때의 흔들림보다 크게 둔다. */
 const SWIPE_PX = 30;
+/** 이 안에 스페이스를 두 번 치면 마침표를 찍는다. */
+const DOUBLE_SPACE_MS = 500;
+/** 글자(문장 부호 말고) 바로 뒤에 빈칸이 하나 있는가. 닫는 따옴표·괄호 뒤도 된다. */
+export function endsWithWordSpace(text: string): boolean {
+  return /[^\s.,!?:;…·~\-([{<「『‘“][ \u00a0]$/.test(text);
+}
 const REPEATS = new Set(['back', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 
 /**
@@ -111,7 +117,9 @@ interface SplitBox { h: number; y: number; gap: number }
 export function fitSplit(saved: Partial<SplitBox> | null, vw: number, vh: number): SplitBox {
   const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
   const h = Math.round(clamp(saved?.h ?? clamp(vw * 0.3, 300, vh * 0.42), 220, vh * 0.6));
-  return { h, y: Math.round(clamp(saved?.y ?? vh - h, 60, vh - h)), gap: clamp(saved?.gap ?? (vw > vh ? 5 : 3), 1.5, 9) };
+  // 거의 바닥이면 바닥에 붙인다 — 돌리는 동안의 높이로 저장된 자리가 떠 보이지 않게.
+  const y = saved?.y === undefined || saved.y + h > vh - 70 ? vh - h : Math.max(60, saved.y);
+  return { h, y: Math.round(y), gap: clamp(saved?.gap ?? (vw > vh ? 5 : 3), 1.5, 9) };
 }
 
 const CSS = `
@@ -213,6 +221,25 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
     composer.reset();
     put(ch, false);
   };
+  /** 캐럿 바로 앞의 입력칸 글. */
+  const beforeCaret = (): string => {
+    const ed = host.editor();
+    const sel = document.getSelection();
+    if (!ed || !sel?.focusNode || !ed.contains(sel.focusNode)) return '';
+    const range = document.createRange();
+    range.setStart(ed, 0);
+    range.setEnd(sel.focusNode, sel.focusOffset);
+    return range.toString();
+  };
+  let spaceAt = -Infinity;
+  /** 스페이스. 글자 뒤에서 빠르게 두 번 치면 앞의 빈칸을 마침표로 바꾼다(iPad 키보드와 같다). */
+  const typeSpace = () => {
+    const now = performance.now();
+    const again = now - spaceAt < DOUBLE_SPACE_MS && !waiting && !host.hasSelection()
+      && host.sessionOpen() && host.editor()?.textContent === lastText && endsWithWordSpace(beforeCaret());
+    spaceAt = again ? -Infinity : now;
+    if (again) { composer.reset(); put('. ', true); } else type(' ');
+  };
   const press = (id: string, m: KeyMods = PLAIN) => {
     if (waiting) { waiting.push(() => press(id, m)); return; }
     if (id === 'back' && !m.ctrl && !m.alt) {
@@ -305,7 +332,7 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   let box: Box = fitBox(null, innerWidth, innerHeight);
   const place = (b: Box) => {
     box = b;
-    Object.assign(panel.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
+    Object.assign(panel.style, { left: `${b.x}px`, top: store.split && b.y + b.h >= innerHeight - 1 ? 'auto' : `${b.y}px`, bottom: store.split && b.y + b.h >= innerHeight - 1 ? '0' : 'auto', width: `${b.w}px`, height: `${b.h}px` });
     root.style.setProperty('--rhwp-appkbd-room', `${Math.max(0, innerHeight - b.y)}px`);
   };
   const visibleHeight = () => {
@@ -359,7 +386,7 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
       panel.classList.toggle('on', show);
       root.classList.toggle('rhwp-appkbd-up', show);
       composer.reset();
-      if (show) { replace(); revealSoon(); }
+      if (show) { seen = ''; resized(); }
     }
     opener.classList.toggle('on', editing && hardware);
   };
@@ -376,7 +403,18 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   };
   document.addEventListener('focusin', () => setTimeout(refresh, 0), true);
   document.addEventListener('focusout', () => setTimeout(refresh, 0), true);
-  window.addEventListener('resize', () => { if (panel.classList.contains('on')) { replace(); revealSoon(); } });
+  // 돌린 직후에는 화면 크기가 몇 번에 나뉘어 바뀐다. 다 바뀐 뒤의 크기로 다시 맞춘다.
+  let seen = '';
+  const resized = () => {
+    const size = `${innerWidth}x${innerHeight}`;
+    if (!panel.classList.contains('on') || size === seen) return;
+    seen = size;
+    replace();
+    revealSoon();
+  };
+  for (const type of ['resize', 'orientationchange']) {
+    window.addEventListener(type, () => { for (const ms of [0, 150, 500, 1000]) setTimeout(resized, ms); });
+  }
   document.getElementById('scroll-container')?.addEventListener('pointerup', () => { setSelecting(false); setTimeout(reveal, 250); }, { passive: true });
   // iPad 키보드를 올리지 않는 동안의 진짜 키 입력은 모두 매직 키보드에서 온다.
   window.addEventListener('keydown', (e) => {
@@ -443,7 +481,7 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
     else if (id === 'hide' || id === 'system' || id === 'split' || id.startsWith('run:')) { /* 손가락을 뗄 때 */ }
     else if (id.length === 1) {
       setSelecting(false);
-      type(face(id));
+      if (id === ' ') typeSpace(); else { spaceAt = -Infinity; type(face(id)); }
       consume();
       revealSoon();
     } else {
