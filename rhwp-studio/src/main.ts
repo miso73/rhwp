@@ -1,5 +1,6 @@
 import { installPageOutline } from '@/view/page-outline';
 import { installAppUpdateNotice } from '@/view/app-update-notice';
+import { installIosTouchSelect } from '@/engine/ios-touch-select';
 import { installAppKeyboard } from '@/view/app-keyboard';
 import { installOfflineReady } from '@/view/offline-ready';
 import { installIosTouchBridge } from '@/engine/ios-touch-bridge';
@@ -1317,6 +1318,8 @@ function setupZoomControls(): void {
     if (!ih?.onKeyDown) return;
     ih.onKeyDown(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }));
   });
+  // [fix55] iPad 손가락으로 글 선택하기.
+  installIosTouchSelect({ getInputHandler: () => inputHandler, run: (id) => { dispatcher.dispatch(id); } });
   // [fix52] iPad 앱 키보드 — 전체와 유동형 사이의 중간 크기.
   installAppKeyboard({
     editor: () => ((inputHandler as any)?.textarea as HTMLElement | undefined) ?? null,
@@ -1351,6 +1354,7 @@ function setupZoomControls(): void {
         delete vm.getViewportSize;
       }
     },
+    run: (id) => { dispatcher.dispatch(id); },
     undo: () => {
       if (!inputHandler?.canUndo()) return;
       inputHandler.performUndo();

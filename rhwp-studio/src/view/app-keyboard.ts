@@ -28,10 +28,14 @@ export interface AppKeyboardHost {
   page(direction: -1 | 1, extend: boolean, visible: number): void;
   undo(): void;
   redo(): void;
+  /** 편집 명령(복사·오려 두기·붙이기). */
+  run(commandId: string): void;
 }
 
 type Mode = 'ko' | 'en' | 'sym';
 interface Key { id: string; w: number; label?: string }
+/** 좌우 분리 자판에서 줄을 나누는 글쇠: 이 글쇠부터 오른쪽 덩어리다(두벌식 왼손·오른손 경계). */
+const SPLIT_AT = [6, 6, 6, 6];
 
 const ROWS: Record<Mode, string[]> = {
   ko: ['ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ', 'ㅁㄴㅇㄹㅎㅗㅓㅏㅣ', 'ㅋㅌㅊㅍㅠㅜㅡ'],
@@ -58,10 +62,10 @@ const REPEATS = new Set(['back', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDow
  * 윈도우 자판의 배열: 줄마다 반 칸·4분의 1 칸씩 어긋나고, 방향키는 오른쪽 아래에 ㅗ 모양으로 둔다
  * (▲ 바로 아래가 ▼). 한/영 글쇠는 없고 스페이스를 옆으로 쓸어 바꾼다.
  */
-function layout(mode: Mode, letters: Mode = mode): Key[][] {
+function layout(mode: Mode, letters: Mode = mode, gap = 0): Key[][] {
   const chars = (s: string): Key[] => Array.from(s).map((id) => ({ id, w: 1 }));
   const [a, b, c] = ROWS[mode];
-  return [
+  const rows: Key[][] = [
     [...chars('`1234567890-'), { id: 'back', w: 1.5, label: '⌫' }],
     [{ id: 'Tab', w: 1.5, label: 'Tab' }, ...chars(a), ...chars(`'"`)],
     [{ id: 'caps', w: 1.75, label: 'Caps' }, ...chars(b), ...chars(':'), { id: 'enter', w: 1.75, label: 'Enter' }],
@@ -70,6 +74,13 @@ function layout(mode: Mode, letters: Mode = mode): Key[][] {
       { id: ' ', w: 5.25, label: letters === 'en' ? '‹  English  ›' : '‹  한글  ›' }, { id: 'hide', w: 1, label: '⌄' },
       { id: 'ArrowLeft', w: 1, label: '◀' }, { id: 'ArrowDown', w: 1, label: '▼' }, { id: 'ArrowRight', w: 1, label: '▶' }],
   ];
+  if (gap) {
+    // 위 네 줄은 가운데를 띄우고, 스페이스 줄은 스페이스를 늘려 하나로 둔다.
+    SPLIT_AT.forEach((at, i) => rows[i].splice(at, 0, { id: '', w: gap }));
+    const space = rows[4].find((k) => k.id === ' ');
+    if (space) space.w += gap;
+  }
+  return rows;
 }
 
 /** 단축키에 쓸 실제 자판 글쇠. 한글이 켜져 있어도 같은 자리의 영문 글쇠로 보낸다. */
@@ -94,6 +105,15 @@ export function fitBox(saved: Partial<Box> | null, vw: number, vh: number): Box 
   return { w, h, x: clamp(saved?.x ?? (vw - w) / 2, 8, vw - w - 8), y: clamp(saved?.y ?? vh - h - 28, 60, vh - h - 8) };
 }
 
+interface SplitBox { h: number; y: number; gap: number }
+
+/** 좌우 분리 자판: 폭은 늘 화면에 꽉 차고, 높이·위치·가운데 간격만 바뀐다. */
+export function fitSplit(saved: Partial<SplitBox> | null, vw: number, vh: number): SplitBox {
+  const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+  const h = Math.round(clamp(saved?.h ?? clamp(vw * 0.3, 300, vh * 0.42), 220, vh * 0.6));
+  return { h, y: Math.round(clamp(saved?.y ?? vh - h, 60, vh - h)), gap: clamp(saved?.gap ?? (vw > vh ? 5 : 3), 1.5, 9) };
+}
+
 const CSS = `
 #rhwp-appkbd,#rhwp-appkbd-open{display:none;position:fixed;z-index:900;box-sizing:border-box;touch-action:none;
  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:system-ui,-apple-system,sans-serif;color:#fff}
@@ -108,6 +128,11 @@ const CSS = `
 #rhwp-appkbd .akk>span{position:relative}
 #rhwp-appkbd .akk i{position:absolute;top:3px;right:6px;font-style:normal;font-size:12px;opacity:.6}
 #rhwp-appkbd .akk.arrow>span{font-size:20px;background:rgba(255,255,255,.16)}
+#rhwp-appkbd.split{border-radius:14px 14px 0 0;padding:4px 6px 16px}
+#rhwp-appkbd .akk.gap{pointer-events:none}
+#rhwp-appkbd .akk.gap>span{background:none}
+#rhwp-appkbd .akb.lit{background:#e8e8ec;color:#111}
+#rhwp-appkbd.narrow .opt{display:none}
 #rhwp-appkbd .akk.lit>span{background:#e8e8ec;color:#111}
 #rhwp-appkbd .akk.down>span{background:#0a84ff;color:#fff}
 #rhwp-appkbd .akb{min-width:38px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:7px;font-size:16px;
@@ -135,7 +160,9 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   const ctrl = { on: false, held: false, used: false };
   const alt = { on: false, held: false, used: false };
   let hardware = false;
-  let store: { on?: boolean; land?: Box; port?: Box } = {};
+  /** 「선택」 단추: 켜져 있는 동안 방향키가 글을 고른다(Shift 를 누르고 있는 것과 같다). */
+  let selecting = false;
+  let store: { on?: boolean; land?: Box; port?: Box; split?: boolean; sland?: SplitBox; sport?: SplitBox } = {};
   try { store = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch { /* 처음 */ }
   const save = () => { try { localStorage.setItem(STORE, JSON.stringify(store)); } catch { /* 이번에만 쓴다 */ } };
 
@@ -221,14 +248,17 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   };
   const keysBox = document.createElement('div');
   keysBox.style.cssText = 'flex:1;display:flex;flex-direction:column;min-height:0';
+  const slot = () => (innerWidth > innerHeight ? 'land' : 'port') as 'land' | 'port';
+  const splitBox = () => fitSplit(store[`s${slot()}`] ?? null, innerWidth, innerHeight);
   const draw = () => {
-    keysBox.replaceChildren(...layout(mode, letters).map((row) => {
+    const gap = store.split ? splitBox().gap : 0;
+    keysBox.replaceChildren(...layout(mode, letters, gap).map((row) => {
       const r = document.createElement('div');
       r.className = 'akr';
       for (const k of row) {
         const el = document.createElement('div');
-        el.className = `akk${k.label && k.id !== ' ' ? ' fn' : ''}`;
-        el.style.width = `${(k.w / COLS) * 100}%`;
+        el.className = `akk${k.label && k.id !== ' ' ? ' fn' : ''}${k.id ? '' : ' gap'}`;
+        el.style.width = `${(k.w / (COLS + gap)) * 100}%`;
         el.dataset.id = k.id;
         const s = document.createElement('span');
         s.textContent = k.label ?? face(k.id);
@@ -237,6 +267,7 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
           i.textContent = shift === 1 ? k.id : SHIFTED[k.id];
           s.appendChild(i);
         }
+        if (selecting && k.id.startsWith('Arrow')) el.classList.add('lit');
         if (k.id.startsWith('Arrow')) el.classList.add('arrow');
         if (k.id === ' ') s.style.fontSize = '14px';
         if ((k.id === 'shift' && shift === 1) || (k.id === 'caps' && shift === 2) || (k.id === 'ctrl' && ctrl.on) || (k.id === 'alt' && alt.on)) el.classList.add('lit');
@@ -260,16 +291,18 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   const grip = document.createElement('div');
   grip.className = 'akm';
   grip.setAttribute('aria-label', '끌어서 옮기기');
+  const selectButton = button('select', '선택', '방향키로 글 선택하기', 'txt');
+  const splitButton = button('split', '좌우 분리', '자판 모양 바꾸기', 'txt');
   head.append(
-    button('undo', '↶', '되돌리기'), button('redo', '↷', '다시 실행'), button('system', 'iPad 키보드', 'iPad 키보드로 바꾸기', 'txt'), grip,
+    button('undo', '↶', '되돌리기'), button('redo', '↷', '다시 실행'), selectButton,
+    button('run:edit:copy', '복사', '복사', 'txt opt'), button('run:edit:cut', '오려 두기', '오려 두기', 'txt opt'), button('run:edit:paste', '붙이기', '붙이기', 'txt'),
+    grip, splitButton, button('system', 'iPad 키보드', 'iPad 키보드로 바꾸기', 'txt'),
     button('size', '⤢', '끌어서 크기 바꾸기'),
   );
   panel.append(head, keysBox);
-  draw();
 
   // ── 자리와 크기 ──
   let box: Box = fitBox(null, innerWidth, innerHeight);
-  const slot = () => (innerWidth > innerHeight ? 'land' : 'port') as 'land' | 'port';
   const place = (b: Box) => {
     box = b;
     Object.assign(panel.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
@@ -281,7 +314,22 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
     const above = box.y - r.top;
     return above > 120 && above < r.height ? above : r.height;
   };
-  const replace = () => place(fitBox(store[slot()] ?? null, innerWidth, innerHeight));
+  const replace = () => {
+    const split = !!store.split;
+    panel.classList.toggle('split', split);
+    splitButton.textContent = split ? '모아 쓰기' : '좌우 분리';
+    if (split) { const b = splitBox(); place({ x: 0, w: innerWidth, h: b.h, y: b.y }); }
+    else place(fitBox(store[slot()] ?? null, innerWidth, innerHeight));
+    panel.classList.toggle('narrow', box.w < 640);
+    draw();
+  };
+  replace();
+  const setSelecting = (on: boolean) => {
+    if (selecting === on) return;
+    selecting = on;
+    selectButton.classList.toggle('lit', on);
+    draw();
+  };
 
   /** 문서 캐럿이 키보드에 가리면 문서를 밀어 보이게 한다. */
   const reveal = () => {
@@ -329,7 +377,7 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   document.addEventListener('focusin', () => setTimeout(refresh, 0), true);
   document.addEventListener('focusout', () => setTimeout(refresh, 0), true);
   window.addEventListener('resize', () => { if (panel.classList.contains('on')) { replace(); revealSoon(); } });
-  document.getElementById('scroll-container')?.addEventListener('pointerup', () => setTimeout(reveal, 250), { passive: true });
+  document.getElementById('scroll-container')?.addEventListener('pointerup', () => { setSelecting(false); setTimeout(reveal, 250); }, { passive: true });
   // iPad 키보드를 올리지 않는 동안의 진짜 키 입력은 모두 매직 키보드에서 온다.
   window.addEventListener('keydown', (e) => {
     if (!e.isTrusted || !store.on || hardware) return;
@@ -350,16 +398,17 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   const nearest = (x: number, y: number): HTMLElement | null => {
     let best: HTMLElement | null = null;
     let min = Infinity;
-    for (const el of keysBox.querySelectorAll<HTMLElement>('.akk')) {
+    for (const el of keysBox.querySelectorAll<HTMLElement>('.akk:not(.gap)')) {
       const r = el.getBoundingClientRect();
       const d = Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
       if (d < min) { min = d; best = el; }
     }
-    return best;
+    // 좌우 분리 자판의 가운데 빈 곳은 글쇠가 아니다.
+    return min < 24 ? best : null;
   };
   interface Held { el: HTMLElement; id: string; x: number; m: KeyMods; timer?: ReturnType<typeof setTimeout>; /** 이미 처리했다 */ done?: boolean; /** 뗄 때 보낼 단축키 */ combo?: boolean }
   const held = new Map<number, Held>();
-  let drag: { id: number; kind: 'move' | 'size'; x: number; y: number; from: Box } | null = null;
+  let drag: { id: number; kind: 'move' | 'size'; x: number; y: number; from: Box; gap: number } | null = null;
 
   const mods = (): KeyMods => ({ shift: shift === 1, ctrl: ctrl.on, alt: alt.on });
   /** 한 번 쓴 Shift·Ctrl·Option 을 푼다. 누른 채 치는 동안에는 떼기 전까지 듣는다. */
@@ -390,12 +439,19 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
     } else if (id === 'caps') { shift = shift === 2 ? 0 : 2; draw();
     } else if (id === 'sym') { mode = mode === 'sym' ? letters : 'sym'; if (shift === 1) shift = 0; draw(); }
     else if (id === 'lang') { letters = letters === 'ko' ? 'en' : 'ko'; mode = letters; if (shift === 1) shift = 0; composer.reset(); draw(); }
-    else if (id === 'hide' || id === 'system') { /* 손가락을 뗄 때 */ }
+    else if (id === 'select') { composer.reset(); setSelecting(!selecting); }
+    else if (id === 'hide' || id === 'system' || id === 'split' || id.startsWith('run:')) { /* 손가락을 뗄 때 */ }
     else if (id.length === 1) {
+      setSelecting(false);
       type(face(id));
       consume();
       revealSoon();
-    } else { press(id, m); consume(); revealSoon(); }
+    } else {
+      if (id.startsWith('Arrow')) press(id, selecting ? { ...m, shift: true } : m);
+      else { setSelecting(false); press(id, m); }
+      consume();
+      revealSoon();
+    }
   };
 
   /** 스페이스는 옆으로 쓸 수 있어 뗄 때 넣는다. 그 전에 다른 글쇠가 눌리면 순서가 바뀌지 않게 먼저 넣는다. */
@@ -409,7 +465,7 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
     const b = t.closest<HTMLElement>('.akb');
     const kind = t.closest('.akm') ? 'move' : b?.dataset.id === 'size' ? 'size' : null;
     if (kind) {
-      if (!drag) drag = { id: e.pointerId, kind, x: e.clientX, y: e.clientY, from: box };
+      if (!drag) drag = { id: e.pointerId, kind, x: e.clientX, y: e.clientY, from: box, gap: splitBox().gap };
       try { panel.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
       return;
     }
@@ -437,6 +493,14 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
     const f = drag.from;
+    if (store.split) {
+      // 위 막대는 위아래로만 옮기고, ⤢ 는 높이(위아래)와 가운데 간격(좌우)을 바꾼다.
+      const next = drag.kind === 'move' ? { h: f.h, y: f.y + dy, gap: drag.gap }
+        : { h: f.h - dy, y: f.y + f.h - Math.max(220, Math.min(innerHeight * 0.6, f.h - dy)), gap: drag.gap + dx / 45 };
+      store[`s${slot()}`] = fitSplit(next, innerWidth, innerHeight);
+      replace();
+      return;
+    }
     if (drag.kind === 'move') place(fitBox({ ...f, x: f.x + dx, y: f.y + dy }, innerWidth, innerHeight));
     else {
       // 오른쪽 위 모서리를 끈다 — 왼쪽 아래는 제자리에 둔다.
@@ -447,7 +511,7 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   const release = (e: PointerEvent) => {
     if (drag?.id === e.pointerId) {
       drag = null;
-      store[slot()] = box;
+      if (!store.split) store[slot()] = box;
       save();
       reveal();
       return;
@@ -472,10 +536,13 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
       composer.reset();
       const { key, code } = physicalKey(h.id);
       host.pressKey(key, { ...h.m, code });
+      setSelecting(false);
       revealSoon();
     }
     if (h.id === 'system') setOn(false);
-    else if (h.id === 'hide') { composer.reset(); host.editor()?.blur(); }
+    else if (h.id === 'split') { store.split = !store.split; save(); replace(); revealSoon(); }
+    else if (h.id.startsWith('run:')) { composer.reset(); host.run(h.id.slice(4)); setSelecting(false); revealSoon(); }
+    else if (h.id === 'hide') { setSelecting(false); composer.reset(); host.editor()?.blur(); }
   };
   window.addEventListener('pointerup', release);
   window.addEventListener('pointercancel', release);

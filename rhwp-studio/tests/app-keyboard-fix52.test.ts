@@ -33,7 +33,7 @@ test('지우기는 조합 단계를 하나씩 되돌리고, 다 지우면 글자
 test('크기와 자리: 가로는 화면의 7할, 어떤 값이 저장돼 있어도 화면 안에 든다', async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../src/view/app-keyboard.ts', import.meta.url), 'utf8');
-  const body = src.slice(src.indexOf('export function fitBox'), src.indexOf('const CSS')).replace('export ', '');
+  const body = src.slice(src.indexOf('export function fitBox'), src.indexOf('const CSS')).replaceAll('export function', 'function');
   const { stripTypeScriptTypes } = await import('node:module') as any;
   const fitBox = new Function(`${stripTypeScriptTypes(body)}; return fitBox;`)();
   assert.deepEqual(fitBox(null, 1194, 834), { w: 836, h: 334, x: 179, y: 472 });
