@@ -49,8 +49,8 @@ test('[fix53] 배열: 줄마다 폭이 같고, ▲ 바로 아래가 ▼, 글자 
   const { readFileSync } = await import('node:fs');
   const { stripTypeScriptTypes } = await import('node:module') as any;
   const src = readFileSync(new URL('../src/view/app-keyboard.ts', import.meta.url), 'utf8');
-  const part = src.slice(src.indexOf('const ROWS'), src.indexOf('interface Box'));
-  const { layout, COLS } = new Function(`${stripTypeScriptTypes(part)}; return { layout, COLS };`)();
+  const part = src.slice(src.indexOf('const ROWS'), src.indexOf('interface Box')).replaceAll('export function', 'function');
+  const { layout, COLS, physicalKey } = new Function(`${stripTypeScriptTypes(part)}; return { layout, COLS, physicalKey };`)();
   for (const mode of ['ko', 'en', 'sym']) {
     const at = new Map<string, number>();
     for (const row of layout(mode)) {
@@ -61,4 +61,9 @@ test('[fix53] 배열: 줄마다 폭이 같고, ▲ 바로 아래가 ▼, 글자 
     assert.equal(at.get('ArrowUp'), at.get('ArrowDown'));
     if (mode === 'ko') assert.deepEqual(['1', 'ㅂ', 'ㅁ', 'ㅋ'].map((k) => at.get(k)), [1, 1.5, 1.75, 2.25]);
   }
+  // [fix54] 한/영 글쇠 대신 Ctrl·Option 을 왼쪽 아래에 둔다. 단축키는 한글이 켜져 있어도 같은 자리의 영문 글쇠로 간다.
+  assert.deepEqual(layout('ko')[4].slice(0, 2).map((k: any) => k.id), ['ctrl', 'alt']);
+  assert.ok(!layout('ko').flat().some((k: any) => k.id === 'lang'));
+  assert.deepEqual(physicalKey('ㅊ'), { key: 'c', code: 'KeyC' });
+  assert.deepEqual(physicalKey('v'), { key: 'v', code: 'KeyV' });
 });

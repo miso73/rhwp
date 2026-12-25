@@ -1322,9 +1322,34 @@ function setupZoomControls(): void {
     editor: () => ((inputHandler as any)?.textarea as HTMLElement | undefined) ?? null,
     hasSelection: () => !!(inputHandler as any)?.cursor?.hasSelection?.(),
     sessionOpen: () => !!(inputHandler as any)?._iosAnchor,
-    pressKey: (key) => {
+    pressKey: (key, m) => {
+      const ih = inputHandler as any;
       const keyCode = ({ Backspace: 8, Enter: 13 } as Record<string, number>)[key] ?? 0;
-      (inputHandler as any)?.onKeyDown?.(new KeyboardEvent('keydown', { key, code: key, keyCode, which: keyCode, bubbles: true, cancelable: true }));
+      const event = new KeyboardEvent('keydown', {
+        key, code: m?.code ?? key, keyCode, which: keyCode, bubbles: true, cancelable: true,
+        shiftKey: !!m?.shift, ctrlKey: !!m?.ctrl, altKey: !!m?.alt,
+      });
+      // 단축키는 매직 키보드와 같은 길(복사·붙이기·되돌리기 처리 포함)을 지나게 한다.
+      if (!m?.ctrl && !m?.alt) { ih?.onKeyDown?.(event); return; }
+      ih?.textarea?.dispatchEvent(event);
+      if (m.ctrl && (m.code === 'KeyZ' || m.code === 'KeyY')) ih?.resetIosInputSession?.();
+    },
+    chordOpen: () => {
+      const ih = inputHandler as any;
+      return !!(ih?._pendingChordK || ih?._pendingChordM || ih?._pendingChordV || ih?._pendingChordG);
+    },
+    page: (direction, extend, visible) => {
+      const ih = inputHandler as any;
+      const vm = ih?.viewportManager;
+      if (!vm) return;
+      // 키보드 뒤에 가린 만큼은 넘기지 않아야 읽지 못하고 지나치는 줄이 없다.
+      const size = vm.getViewportSize();
+      vm.getViewportSize = () => ({ ...size, height: Math.min(size.height, visible) });
+      try {
+        ih.onKeyDown(new KeyboardEvent('keydown', { key: direction < 0 ? 'PageUp' : 'PageDown', code: direction < 0 ? 'PageUp' : 'PageDown', shiftKey: extend, bubbles: true, cancelable: true }));
+      } finally {
+        delete vm.getViewportSize;
+      }
     },
     undo: () => {
       if (!inputHandler?.canUndo()) return;
