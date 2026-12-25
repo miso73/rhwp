@@ -12,12 +12,14 @@
  */
 import { trackpadDebug } from '../engine/ios-caret-trackpad';
 import { isAndroidApp, isTouchApp } from '../core/app-platform';
+import { plausibleHeight, RotationWatch } from './ios-keyboard-fit';
 
 export function installIosViewportFit(onResized: () => void): void {
   const root = document.documentElement;
   const vv = window.visualViewport;
   if (!vv || !isTouchApp()) return;
   const android = isAndroidApp();
+  const rotation = android ? null : new RotationWatch(root.clientWidth);
 
   let last = -1;
   let lastKbd: boolean | null = null;
@@ -33,7 +35,7 @@ export function installIosViewportFit(onResized: () => void): void {
   };
   const apply = () => {
     const full = Math.max(window.innerHeight, document.documentElement.clientHeight);
-    const target = typingTarget();
+    let target = typingTarget();
     let h = Math.round(vv.height);
     // 사용자가 손가락으로 화면 자체를 확대한 상태에서는 높이를 건드리지 않는다.
     // 안드로이드 「데스크톱 사이트」는 확대하지 않아도 배율이 1 이 아니므로 보이는 폭으로 가린다.
@@ -43,6 +45,20 @@ export function installIosViewportFit(onResized: () => void): void {
     if (!zoomed && (window.scrollX !== 0 || window.scrollY !== 0)) window.scrollTo(0, 0);
     // iPadOS 가 키보드를 내린 뒤 보이는 높이를 늦게(또는 아예) 알려 주지 않는 일이 있다
     // (홈 화면 앱·하드웨어 키보드 연결 때). 입력칸에 초점이 없으면 키보드는 내려간 것이다.
+    // [fix51] 키보드가 뜬 채 돌리면 iPad 가 높이를 틀리게 알려 준다(ios-keyboard-fit.ts).
+    if (rotation && !zoomed) {
+      const now = Date.now();
+      rotation.observe(root.clientWidth, now);
+      const editing = target?.getAttribute('aria-label') === '문서 편집 입력';
+      if (rotation.shouldDismiss(h < full * 0.8, editing, now)) {
+        (target as HTMLElement).blur();
+        target = typingTarget();
+      } else if (target) {
+        const landscape = window.matchMedia('(orientation: landscape)').matches;
+        const { width, height } = window.screen;
+        h = plausibleHeight(h, full, landscape ? Math.min(width, height) : Math.max(width, height), landscape);
+      }
+    }
     if (!target && h < full * 0.8) h = full;
     const kbd = h < full * 0.8;
     // 커서 이동 막대는 문서 편집 칸에 입력 중이고 키보드가 떠 있을 때만 — AI 입력칸·대화상자

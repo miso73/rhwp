@@ -1,6 +1,7 @@
 import { installAndroidIme } from './android-ime';
 import { isAndroidApp } from '../core/app-platform';
 import { IosCaretTrackpad } from './ios-caret-trackpad';
+import { installIosNativeUndo } from './ios-native-undo';
 import { executeFormButton, applyFormActionPlan } from './input-handler-form-action';
 import { assertFormActionsEnabled } from '../core/form-action-policy.ts';
 import type { FormActionPlan } from '../../../rhwp-shared/forms/action-runtime';
@@ -601,6 +602,7 @@ export class InputHandler {
   private _iosExpectedCaretKey: string | null = null;
   private _iosInputTimer: any = null;
   private _iosRequiresFullRefresh = false;
+  private disposeIosNativeUndo: (() => void) | null = null;
   private _isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
@@ -665,6 +667,12 @@ export class InputHandler {
       // textarea 인터페이스 호환을 위한 .value 프록시 + [#9804 후속] 스페이스바 트랙패드 대응.
       // 값 읽기는 센티널을 뺀 사용자 입력만, '' 쓰기는 센티널 재배치(ios-caret-trackpad.ts).
       this.textarea = div as unknown as HTMLTextAreaElement;
+      // [fix51] 거울을 까는 초점 처리기보다 먼저 붙인다.
+      this.disposeIosNativeUndo = installIosNativeUndo(div, {
+        undo: () => { if (this.active && this.canUndo()) this.performUndo(); },
+        redo: () => { if (this.active && this.canRedo()) this.performRedo(); },
+        remirror: () => this.resetIosInputSession(),
+      });
       this._iosTrackpad = new IosCaretTrackpad(div, {
         isComposing: () => this.isComposing,
         getBodyCaret: () => {
@@ -5146,6 +5154,7 @@ export class InputHandler {
     this.textarea.removeEventListener('compositionstart', this.onCompositionStartBound);
     this.textarea.removeEventListener('compositionend', this.onCompositionEndBound);
     this.textarea.removeEventListener('blur', this.onInputBlurBound);
+    this.disposeIosNativeUndo?.();
     this.textarea.removeEventListener('copy', this.onCopyBound);
     this.textarea.removeEventListener('cut', this.onCutBound);
     this.textarea.removeEventListener('paste', this.onPasteBound);
