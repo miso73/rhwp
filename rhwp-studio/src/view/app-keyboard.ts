@@ -76,7 +76,7 @@ function layout(mode: Mode, letters: Mode = mode, gap = 0): Key[][] {
     [{ id: 'Tab', w: 1.5, label: 'Tab' }, ...chars(a), ...chars(`'"`)],
     [{ id: 'caps', w: 1.75, label: 'Caps' }, ...chars(b), ...chars(':'), { id: 'enter', w: 1.75, label: 'Enter' }],
     [{ id: 'shift', w: 2.25, label: '⇧ Shift' }, ...chars(c), { id: ',', w: 1.125 }, { id: '.', w: 1.125 }, { id: 'ArrowUp', w: 1, label: '▲' }, { id: '?', w: 1 }],
-    [{ id: 'ctrl', w: 1.5, label: 'Ctrl' }, { id: 'alt', w: 1.5, label: 'Option' }, { id: 'sym', w: 1.25, label: mode === 'sym' ? '글자' : '#+=' },
+    [{ id: 'ctrl', w: 1.5, label: 'Ctrl' }, { id: 'alt', w: 1.5, label: 'Alt' }, { id: 'sym', w: 1.25, label: mode === 'sym' ? '글자' : '#+=' },
       { id: ' ', w: 5.25, label: letters === 'en' ? '‹  English  ›' : '‹  한글  ›' }, { id: 'hide', w: 1, label: '⌄' },
       { id: 'ArrowLeft', w: 1, label: '◀' }, { id: 'ArrowDown', w: 1, label: '▼' }, { id: 'ArrowRight', w: 1, label: '▶' }],
   ];
@@ -142,10 +142,12 @@ const CSS = `
 #rhwp-appkbd .akb.lit{background:#e8e8ec;color:#111}
 #rhwp-appkbd.narrow .opt{display:none}
 #rhwp-appkbd .akk.lit>span{background:#e8e8ec;color:#111}
-#rhwp-appkbd .akk.down>span{background:#0a84ff;color:#fff}
+#rhwp-appkbd .akk.down>span{background:#fff;color:#111}
 #rhwp-appkbd .akb{min-width:38px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:7px;font-size:16px;
  background:rgba(255,255,255,.1);padding:0 8px;box-sizing:border-box;white-space:nowrap}
-#rhwp-appkbd .akb.down{background:#0a84ff}
+#rhwp-appkbd .akb.down{background:#fff;color:#111}
+#rhwp-appkbd .akb.size{min-width:68px;height:34px}
+#rhwp-appkbd .akb.size svg{width:26px;height:26px;pointer-events:none}
 #rhwp-appkbd .akb.txt{font-size:13px}
 #rhwp-appkbd .akm{flex:1;height:100%;display:flex;align-items:center;justify-content:center;min-width:60px}
 #rhwp-appkbd .akm::before{content:'';width:72px;height:5px;border-radius:3px;background:rgba(255,255,255,.45)}
@@ -164,7 +166,7 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   let shiftAt = 0;
   let shiftHeld = false;
   let shiftUsed = false;
-  // Ctrl·Option: 누른 채 다른 글쇠를 치거나, 한 번 눌렀다 떼고 다음 글쇠를 친다. 다시 누르면 풀린다.
+  // Ctrl·Alt: 누른 채 다른 글쇠를 치거나, 한 번 눌렀다 떼고 다음 글쇠를 친다. 다시 누르면 풀린다.
   const ctrl = { on: false, held: false, used: false };
   const alt = { on: false, held: false, used: false };
   let hardware = false;
@@ -318,13 +320,16 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   const grip = document.createElement('div');
   grip.className = 'akm';
   grip.setAttribute('aria-label', '끌어서 옮기기');
+  // 글자 ⤢ 는 iPad 에서 아주 작게 나와 그림으로 그린다.
+  const sizeButton = button('size', '', '끌어서 크기 바꾸기', 'size');
+  sizeButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg>';
   const selectButton = button('select', '선택', '방향키로 글 선택하기', 'txt');
   const splitButton = button('split', '좌우 분리', '자판 모양 바꾸기', 'txt');
   head.append(
     button('undo', '↶', '되돌리기'), button('redo', '↷', '다시 실행'), selectButton,
     button('run:edit:copy', '복사', '복사', 'txt opt'), button('run:edit:cut', '오려 두기', '오려 두기', 'txt opt'), button('run:edit:paste', '붙이기', '붙이기', 'txt'),
     grip, splitButton, button('system', 'iPad 키보드', 'iPad 키보드로 바꾸기', 'txt'),
-    button('size', '⤢', '끌어서 크기 바꾸기'),
+    sizeButton,
   );
   panel.append(head, keysBox);
 
@@ -449,7 +454,7 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   let drag: { id: number; kind: 'move' | 'size'; x: number; y: number; from: Box; gap: number } | null = null;
 
   const mods = (): KeyMods => ({ shift: shift === 1, ctrl: ctrl.on, alt: alt.on });
-  /** 한 번 쓴 Shift·Ctrl·Option 을 푼다. 누른 채 치는 동안에는 떼기 전까지 듣는다. */
+  /** 한 번 쓴 Shift·Ctrl·Alt 을 푼다. 누른 채 치는 동안에는 떼기 전까지 듣는다. */
   const consume = () => {
     let changed = false;
     if (shiftHeld) shiftUsed = true;
