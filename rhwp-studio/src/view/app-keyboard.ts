@@ -29,25 +29,36 @@ interface Key { id: string; w: number; label?: string }
 const ROWS: Record<Mode, string[]> = {
   ko: ['ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ', 'ㅁㄴㅇㄹㅎㅗㅓㅏㅣ', 'ㅋㅌㅊㅍㅠㅜㅡ'],
   en: ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'],
-  sym: ['()[]{}<>「」', '@#%&*+-=/', ':;~…·—_'],
+  sym: ['()[]{}<>「」', '@#%&*+=/\\', '『』…·—※~'],
 };
 const KO_SHIFT: Record<string, string> = { ㅂ: 'ㅃ', ㅈ: 'ㅉ', ㄷ: 'ㄸ', ㄱ: 'ㄲ', ㅅ: 'ㅆ', ㅐ: 'ㅒ', ㅔ: 'ㅖ' };
-const COLS = 11.4;
+/** 함께 적힌 두 번째 글자(⇧ 를 누르면 나온다). 설교 원고에 자주 쓰는 : 와 ? 는 그냥 눌러 나오게 앞에 둔다. */
+const SHIFTED: Record<string, string> = {
+  1: '!', 2: '@', 3: '#', 4: '$', 5: '%', 6: '^', 7: '&', 8: '*', 9: '(', 0: ')',
+  '`': '~', '-': '_', ':': ';', ',': '<', '.': '>', '?': '/',
+};
+/** 한 줄의 폭(글자 글쇠 하나 = 1). 모든 줄의 합이 같다. */
+const COLS = 13.5;
 const STORE = 'rhwp.appkbd';
 const HEAD = 38;
 const REPEAT_DELAY_MS = 400;
 const REPEAT_MS = 65;
 const REPEATS = new Set(['back', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 
+/**
+ * 윈도우 자판의 배열: 줄마다 반 칸·4분의 1 칸씩 어긋나고, 방향키는 오른쪽 아래에 ㅗ 모양으로 둔다
+ * (▲ 바로 아래가 ▼). 한/영은 스페이스 오른쪽에 있다.
+ */
 function layout(mode: Mode): Key[][] {
   const chars = (s: string): Key[] => Array.from(s).map((id) => ({ id, w: 1 }));
   const [a, b, c] = ROWS[mode];
   return [
-    [...chars('1234567890'), { id: 'back', w: 1.4, label: '⌫' }],
-    [...chars(a), { id: '"', w: 1.4 }],
-    [{ id: '', w: 0.4 }, ...chars(b), { id: 'enter', w: 2, label: '↵' }],
-    [{ id: 'shift', w: 1.4, label: '⇧' }, ...chars(c), ...chars(',.?')],
-    [{ id: 'sym', w: 1.4, label: mode === 'sym' ? '가' : '#+=' }, { id: 'lang', w: 1.4, label: '한/영' }, { id: ' ', w: 7.2, label: mode === 'en' ? 'English' : '한글' }, { id: 'hide', w: 1.4, label: '⌄' }],
+    [...chars('`1234567890-'), { id: 'back', w: 1.5, label: '⌫' }],
+    [{ id: 'Tab', w: 1.5, label: 'Tab' }, ...chars(a), ...chars(`'"`)],
+    [{ id: 'caps', w: 1.75, label: 'Caps' }, ...chars(b), ...chars(':'), { id: 'enter', w: 1.75, label: 'Enter' }],
+    [{ id: 'shift', w: 2.25, label: '⇧ Shift' }, ...chars(c), { id: ',', w: 1.125 }, { id: '.', w: 1.125 }, { id: 'ArrowUp', w: 1, label: '▲' }, { id: '?', w: 1 }],
+    [{ id: 'sym', w: 1.5, label: mode === 'sym' ? '글자' : '#+=' }, { id: 'hide', w: 1.25, label: '⌄' }, { id: ' ', w: 6.25, label: mode === 'en' ? 'English' : '한글' }, { id: 'lang', w: 1.5, label: '한/영' },
+      { id: 'ArrowLeft', w: 1, label: '◀' }, { id: 'ArrowDown', w: 1, label: '▼' }, { id: 'ArrowRight', w: 1, label: '▶' }],
   ];
 }
 
@@ -72,7 +83,9 @@ const CSS = `
 #rhwp-appkbd .akk>span{flex:1;display:flex;align-items:center;justify-content:center;border-radius:7px;background:rgba(255,255,255,.2);
  font-size:21px;white-space:nowrap;overflow:hidden}
 #rhwp-appkbd .akk.fn>span{background:rgba(255,255,255,.1);font-size:16px}
-#rhwp-appkbd .akk.blank>span{background:none}
+#rhwp-appkbd .akk>span{position:relative}
+#rhwp-appkbd .akk i{position:absolute;top:3px;right:6px;font-style:normal;font-size:12px;opacity:.6}
+#rhwp-appkbd .akk.arrow>span{font-size:20px;background:rgba(255,255,255,.16)}
 #rhwp-appkbd .akk.lit>span{background:#e8e8ec;color:#111}
 #rhwp-appkbd .akk.down>span{background:#0a84ff;color:#fff}
 #rhwp-appkbd .akb{min-width:38px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:7px;font-size:16px;
@@ -94,6 +107,8 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   let letters: Mode = 'ko';
   let shift = 0; // 0 없음, 1 한 글자, 2 잠금
   let shiftAt = 0;
+  let shiftHeld = false;
+  let shiftUsed = false;
   let hardware = false;
   let store: { on?: boolean; land?: Box; port?: Box } = {};
   try { store = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch { /* 처음 */ }
@@ -163,9 +178,10 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   // ── 그리기 ──
   const face = (id: string): string => {
     if (!shift || id.length !== 1) return id;
-    if (mode === 'ko') return KO_SHIFT[id] ?? (id === '?' ? '!' : id);
-    if (mode === 'en') return id === '?' ? '!' : id.toUpperCase();
-    return id;
+    // Caps(잠금)는 실제 자판처럼 글자에만 듣는다.
+    if (SHIFTED[id]) return shift === 1 ? SHIFTED[id] : id;
+    if (mode === 'ko') return shift === 1 ? KO_SHIFT[id] ?? id : id;
+    return mode === 'en' ? id.toUpperCase() : id;
   };
   const keysBox = document.createElement('div');
   keysBox.style.cssText = 'flex:1;display:flex;flex-direction:column;min-height:0';
@@ -175,13 +191,19 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
       r.className = 'akr';
       for (const k of row) {
         const el = document.createElement('div');
-        el.className = `akk${k.label && k.id !== ' ' ? ' fn' : ''}${k.id ? '' : ' blank'}`;
+        el.className = `akk${k.label && k.id !== ' ' ? ' fn' : ''}`;
         el.style.width = `${(k.w / COLS) * 100}%`;
         el.dataset.id = k.id;
         const s = document.createElement('span');
         s.textContent = k.label ?? face(k.id);
+        if (SHIFTED[k.id]) {
+          const i = document.createElement('i');
+          i.textContent = shift === 1 ? k.id : SHIFTED[k.id];
+          s.appendChild(i);
+        }
+        if (k.id.startsWith('Arrow')) el.classList.add('arrow');
         if (k.id === ' ') s.style.fontSize = '14px';
-        if (k.id === 'shift') { if (shift) el.classList.add('lit'); if (shift === 2) s.textContent = '⇪'; }
+        if ((k.id === 'shift' && shift === 1) || (k.id === 'caps' && shift === 2)) el.classList.add('lit');
         el.appendChild(s);
         r.appendChild(el);
       }
@@ -204,7 +226,6 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   grip.setAttribute('aria-label', '끌어서 옮기기');
   head.append(
     button('undo', '↶', '되돌리기'), button('redo', '↷', '다시 실행'), button('system', 'iPad 키보드', 'iPad 키보드로 바꾸기', 'txt'), grip,
-    button('ArrowLeft', '◀', '왼쪽'), button('ArrowUp', '▲', '위'), button('ArrowDown', '▼', '아래'), button('ArrowRight', '▶', '오른쪽'),
     button('size', '⤢', '끌어서 크기 바꾸기'),
   );
   panel.append(head, keysBox);
@@ -287,7 +308,7 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   const nearest = (x: number, y: number): HTMLElement | null => {
     let best: HTMLElement | null = null;
     let min = Infinity;
-    for (const el of keysBox.querySelectorAll<HTMLElement>('.akk:not(.blank)')) {
+    for (const el of keysBox.querySelectorAll<HTMLElement>('.akk')) {
       const r = el.getBoundingClientRect();
       const d = Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
       if (d < min) { min = d; best = el; }
@@ -302,13 +323,18 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
       const now = performance.now();
       shift = shift === 0 ? 1 : shift === 1 && now - shiftAt < 350 ? 2 : 0;
       shiftAt = now;
+      shiftHeld = shift === 1;
+      shiftUsed = false;
       draw();
-    } else if (id === 'sym') { mode = mode === 'sym' ? letters : 'sym'; shift = 0; draw(); }
-    else if (id === 'lang') { letters = letters === 'ko' ? 'en' : 'ko'; mode = letters; shift = 0; composer.reset(); draw(); }
+    } else if (id === 'caps') { shift = shift === 2 ? 0 : 2; draw();
+    } else if (id === 'sym') { mode = mode === 'sym' ? letters : 'sym'; if (shift === 1) shift = 0; draw(); }
+    else if (id === 'lang') { letters = letters === 'ko' ? 'en' : 'ko'; mode = letters; if (shift === 1) shift = 0; composer.reset(); draw(); }
     else if (id === 'hide' || id === 'system') { /* 손가락을 뗄 때 */ }
     else if (id.length === 1) {
       type(face(id));
-      if (shift === 1) { shift = 0; draw(); }
+      // Shift 를 누른 채 치면 떼기 전까지, 한 번 눌렀다 떼면 다음 한 글자에만 듣는다.
+      if (shiftHeld) shiftUsed = true;
+      else if (shift === 1) { shift = 0; draw(); }
       revealSoon();
     } else { press(id); revealSoon(); }
   };
@@ -360,6 +386,10 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
     held.delete(e.pointerId);
     clearTimeout(h.timer);
     h.el.classList.remove('down');
+    if (h.id === 'shift') {
+      shiftHeld = false;
+      if (shiftUsed && shift === 1) { shift = 0; draw(); }
+    }
     if (e.type !== 'pointerup') return;
     if (h.id === 'system') setOn(false);
     else if (h.id === 'hide') { composer.reset(); host.editor()?.blur(); }

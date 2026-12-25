@@ -44,3 +44,21 @@ test('크기와 자리: 가로는 화면의 7할, 어떤 값이 저장돼 있어
     }
   }
 });
+
+test('[fix53] 배열: 줄마다 폭이 같고, ▲ 바로 아래가 ▼, 글자 줄은 윈도우 자판만큼 어긋난다', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { stripTypeScriptTypes } = await import('node:module') as any;
+  const src = readFileSync(new URL('../src/view/app-keyboard.ts', import.meta.url), 'utf8');
+  const part = src.slice(src.indexOf('const ROWS'), src.indexOf('interface Box'));
+  const { layout, COLS } = new Function(`${stripTypeScriptTypes(part)}; return { layout, COLS };`)();
+  for (const mode of ['ko', 'en', 'sym']) {
+    const at = new Map<string, number>();
+    for (const row of layout(mode)) {
+      let x = 0;
+      for (const k of row) { assert.ok(!at.has(k.id), `${mode} ${k.id} 겹침`); at.set(k.id, x); x += k.w; }
+      assert.equal(x, COLS, mode);
+    }
+    assert.equal(at.get('ArrowUp'), at.get('ArrowDown'));
+    if (mode === 'ko') assert.deepEqual(['1', 'ㅂ', 'ㅁ', 'ㅋ'].map((k) => at.get(k)), [1, 1.5, 1.75, 2.25]);
+  }
+});
