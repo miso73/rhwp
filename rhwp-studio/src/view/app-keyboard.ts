@@ -10,7 +10,8 @@
  *  - 매직 키보드를 치면 숨는다. 오른쪽 아래 단추로 다시 부른다.
  *  - 갤럭시탭·PC 에서는 아무것도 하지 않는다.
  */
-import { HangulComposer, isJamo } from '../engine/hangul-composer';
+import { isJamo } from '../engine/hangul-composer';
+import type { HangulTyper } from '../engine/ios-hangul-typer';
 import { isIosApp } from '../core/app-platform';
 
 export interface KeyMods { shift: boolean; ctrl: boolean; alt: boolean; code?: string }
@@ -40,8 +41,9 @@ const SPLIT_AT = [6, 6, 6, 6];
 const ROWS: Record<Mode, string[]> = {
   ko: ['ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ', 'ㅁㄴㅇㄹㅎㅗㅓㅏㅣ', 'ㅋㅌㅊㅍㅠㅜㅡ'],
   en: ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'],
-  sym: ['()[]{}<>「」', '@#%&*+=/\\', '『』…·—※~'],
+  sym: ['()[]{}<>「」', '₩#%&*+=/\\', '『』…·—※~'],
 };
+/** 기호 자판의 ₩ 자리에는 @ 가 있었다. @ 는 ⇧ 와 2 로 친다. */
 const KO_SHIFT: Record<string, string> = { ㅂ: 'ㅃ', ㅈ: 'ㅉ', ㄷ: 'ㄸ', ㄱ: 'ㄲ', ㅅ: 'ㅆ', ㅐ: 'ㅒ', ㅔ: 'ㅖ' };
 /** 함께 적힌 두 번째 글자(⇧ 를 누르면 나온다). 설교 원고에 자주 쓰는 : 와 ? 는 그냥 눌러 나오게 앞에 둔다. */
 const SHIFTED: Record<string, string> = {
@@ -156,10 +158,9 @@ const CSS = `
 html.rhwp-appkbd-up #scroll-container::after{content:'';display:block;height:var(--rhwp-appkbd-room,0px)}
 `;
 
-export function installAppKeyboard(host: AppKeyboardHost): void {
+export function installAppKeyboard(host: AppKeyboardHost, typer: HangulTyper): void {
   if (!isIosApp()) return;
   const root = document.documentElement;
-  const composer = new HangulComposer();
   let mode: Mode = 'ko';
   let letters: Mode = 'ko';
   let shift = 0; // 0 없음, 1 한 글자, 2 잠금
@@ -189,40 +190,7 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   document.head.appendChild(style);
   document.body.append(panel, opener);
 
-  // ── 글자 넣기 ──
-  /** 마지막으로 넣은 뒤의 입력칸 글. 달라졌으면 캐럿이 옮겨졌거나 다른 편집이 끼어든 것이다. */
-  let lastText: string | null = null;
-  const put = (text: string, replaceLast: boolean) => {
-    const ed = host.editor();
-    const sel = document.getSelection();
-    if (!ed || !sel || document.activeElement !== ed) return;
-    if (replaceLast) sel.modify('extend', 'backward', 'character');
-    if (text) document.execCommand('insertText', false, text); else document.execCommand('delete');
-    lastText = ed.textContent;
-  };
-  const continuing = () => {
-    if (composer.composing && !(host.sessionOpen() && host.editor()?.textContent === lastText)) composer.reset();
-    return composer.composing;
-  };
-  /** 블록을 지운 뒤 입력칸을 다시 까는 동안 들어온 키. */
-  let waiting: (() => void)[] | null = null;
-  const type = (ch: string) => {
-    if (waiting) { waiting.push(() => type(ch)); return; }
-    if (host.hasSelection()) {
-      // 블록은 새 글자로 바꾼다. 지운 뒤 입력칸이 다시 깔린 다음에 넣어야 조합이 끊기지 않는다.
-      composer.reset();
-      host.pressKey('Backspace');
-      if (!host.hasSelection()) {
-        waiting = [() => type(ch)];
-        setTimeout(() => { const run = waiting ?? []; waiting = null; for (const f of run) f(); }, 20);
-        return;
-      }
-    }
-    const joined = continuing();
-    if (isJamo(ch)) { put(composer.input(ch), joined); return; }
-    composer.reset();
-    put(ch, false);
-  };
+  // ── 글자 넣기 ── (조합과 넣기는 engine/ios-hangul-typer.ts)
   /** 캐럿 바로 앞의 입력칸 글. */
   const beforeCaret = (): string => {
     const ed = host.editor();
@@ -237,19 +205,18 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   /** 스페이스. 글자 뒤에서 빠르게 두 번 치면 앞의 빈칸을 마침표로 바꾼다(iPad 키보드와 같다). */
   const typeSpace = () => {
     const now = performance.now();
-    const again = now - spaceAt < DOUBLE_SPACE_MS && !waiting && !host.hasSelection()
-      && host.sessionOpen() && host.editor()?.textContent === lastText && endsWithWordSpace(beforeCaret());
+    const again = now - spaceAt < DOUBLE_SPACE_MS && !host.hasSelection()
+      && typer.untouched() && endsWithWordSpace(beforeCaret());
     spaceAt = again ? -Infinity : now;
-    if (again) { composer.reset(); put('. ', true); } else type(' ');
+    if (again) { typer.reset(); typer.put('. ', true); } else typer.type(' ');
   };
   const press = (id: string, m: KeyMods = PLAIN) => {
-    if (waiting) { waiting.push(() => press(id, m)); return; }
+    if (typer.later(() => press(id, m))) return;
     if (id === 'back' && !m.ctrl && !m.alt) {
-      if (continuing()) put(composer.back(), true);
-      else host.pressKey('Backspace');
+      if (!typer.backJamo()) host.pressKey('Backspace');
       return;
     }
-    composer.reset();
+    typer.reset();
     // Ctrl+방향키: ▲▼ 한 화면 위·아래, ◀▶ 줄의 처음·끝. Shift 를 함께 누르면 그만큼 고른다.
     if (m.ctrl && !m.alt && id.startsWith('Arrow')) {
       const only = { ...PLAIN, shift: m.shift };
@@ -390,7 +357,7 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
     if (show !== panel.classList.contains('on')) {
       panel.classList.toggle('on', show);
       root.classList.toggle('rhwp-appkbd-up', show);
-      composer.reset();
+      typer.reset();
       if (show) { seen = ''; resized(); }
     }
     opener.classList.toggle('on', editing && hardware);
@@ -425,7 +392,7 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
   window.addEventListener('keydown', (e) => {
     if (!e.isTrusted || !store.on || hardware) return;
     hardware = true;
-    composer.reset();
+    typer.reset();
     refresh();
   }, true);
 
@@ -481,12 +448,12 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
       draw();
     } else if (id === 'caps') { shift = shift === 2 ? 0 : 2; draw();
     } else if (id === 'sym') { mode = mode === 'sym' ? letters : 'sym'; if (shift === 1) shift = 0; draw(); }
-    else if (id === 'lang') { letters = letters === 'ko' ? 'en' : 'ko'; mode = letters; if (shift === 1) shift = 0; composer.reset(); draw(); }
-    else if (id === 'select') { composer.reset(); setSelecting(!selecting); }
+    else if (id === 'lang') { letters = letters === 'ko' ? 'en' : 'ko'; mode = letters; if (shift === 1) shift = 0; typer.reset(); draw(); }
+    else if (id === 'select') { typer.reset(); setSelecting(!selecting); }
     else if (id === 'hide' || id === 'system' || id === 'split' || id.startsWith('run:')) { /* 손가락을 뗄 때 */ }
     else if (id.length === 1) {
       setSelecting(false);
-      if (id === ' ') typeSpace(); else { spaceAt = -Infinity; type(face(id)); }
+      if (id === ' ') typeSpace(); else { spaceAt = -Infinity; typer.type(face(id)); }
       consume();
       revealSoon();
     } else {
@@ -576,7 +543,7 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
     if (e.type !== 'pointerup') return;
     if (h.id === ' ' && !h.done) act(' ');
     if (h.combo) {
-      composer.reset();
+      typer.reset();
       const { key, code } = physicalKey(h.id);
       host.pressKey(key, { ...h.m, code });
       setSelecting(false);
@@ -584,8 +551,8 @@ export function installAppKeyboard(host: AppKeyboardHost): void {
     }
     if (h.id === 'system') setOn(false);
     else if (h.id === 'split') { store.split = !store.split; save(); replace(); revealSoon(); }
-    else if (h.id.startsWith('run:')) { composer.reset(); host.run(h.id.slice(4)); setSelecting(false); revealSoon(); }
-    else if (h.id === 'hide') { setSelecting(false); composer.reset(); host.editor()?.blur(); }
+    else if (h.id.startsWith('run:')) { typer.reset(); host.run(h.id.slice(4)); setSelecting(false); revealSoon(); }
+    else if (h.id === 'hide') { setSelecting(false); typer.reset(); host.editor()?.blur(); }
   };
   window.addEventListener('pointerup', release);
   window.addEventListener('pointercancel', release);

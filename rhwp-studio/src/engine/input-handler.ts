@@ -3864,7 +3864,7 @@ export class InputHandler {
    * 문서가 바뀌면 이 세션을 끝내야 다음 글자가 새 캐럿 위치에 들어간다.
    * 끝내지 않으면 다음 글자가 예전 앵커 위치의 글자를 덮어쓴다.
    */
-  resetIosInputSession(): void {
+  resetIosInputSession(again = true): void {
     if (!this._isIOS) return;
     this.commitIosInputSession();
     if (this._iosInputTimer) {
@@ -3881,7 +3881,7 @@ export class InputHandler {
     // iOS 입력칸은 값 '' 대입 시 문서 문단 거울을 다시 깐다(ios-caret-trackpad.ts).
     // 지금 처리 중인 키·클릭이 캐럿을 옮긴 뒤에도 한 번 더 깐다.
     this.textarea.value = '';
-    this._iosTrackpad?.scheduleMirror();
+    if (again) this._iosTrackpad?.scheduleMirror();
   }
 
   /** [갤럭시탭 fix49] 안드로이드 입력칸 준비(engine/android-ime.ts). */

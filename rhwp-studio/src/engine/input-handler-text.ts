@@ -792,7 +792,9 @@ export function onInput(this: any, e?: InputEvent, committed?: string): void {
       const inserted = iosInsertedTextLoose(normalizeTextNewlines(this._iosBaseText), text);
       if (inserted === null) {
         // 기준 텍스트의 글자가 지워졌다 — 대응시킬 수 없으니 입력칸만 비우고 세션을 끝낸다.
-        this.resetIosInputSession?.();
+        // [fix58] 여기서는 거울을 바로 한 번만 깐다. 늦게 한 번 더 깔면 뒤이어 들어온 글자가 기준
+        // 텍스트가 되어, 다음 자모부터 앞 글자가 지워지지 않고 「핳하히힏」처럼 쌓였다.
+        this.resetIosInputSession?.(false);
         return;
       }
       text = inserted;

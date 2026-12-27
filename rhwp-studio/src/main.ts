@@ -1,7 +1,8 @@
 import { installPageOutline } from '@/view/page-outline';
 import { installAppUpdateNotice } from '@/view/app-update-notice';
 import { installIosTouchSelect } from '@/engine/ios-touch-select';
-import { installAppKeyboard } from '@/view/app-keyboard';
+import { HangulTyper, installHardwareHangul } from '@/engine/ios-hangul-typer';
+import { installAppKeyboard, type AppKeyboardHost } from '@/view/app-keyboard';
 import { installOfflineReady } from '@/view/offline-ready';
 import { installIosTouchBridge } from '@/engine/ios-touch-bridge';
 import { installIosFocusKeeper } from '@/engine/ios-focus-keeper';
@@ -1321,7 +1322,7 @@ function setupZoomControls(): void {
   // [fix55] iPad 손가락으로 글 선택하기.
   installIosTouchSelect({ getInputHandler: () => inputHandler, run: (id) => { dispatcher.dispatch(id); } });
   // [fix52] iPad 앱 키보드 — 전체와 유동형 사이의 중간 크기.
-  installAppKeyboard({
+  const appKeyboardHost: AppKeyboardHost = {
     editor: () => ((inputHandler as any)?.textarea as HTMLElement | undefined) ?? null,
     hasSelection: () => !!(inputHandler as any)?.cursor?.hasSelection?.(),
     sessionOpen: () => !!(inputHandler as any)?._iosAnchor,
@@ -1365,7 +1366,11 @@ function setupZoomControls(): void {
       inputHandler.performRedo();
       inputHandler.resetIosInputSession();
     },
-  });
+  };
+  // [fix58] 매직 키보드의 한글도 같은 조합기로 넣는다.
+  const hangulTyper = new HangulTyper(appKeyboardHost);
+  installAppKeyboard(appKeyboardHost, hangulTyper);
+  installHardwareHangul(appKeyboardHost, hangulTyper);
   // [#9804 후속] iPad 오프라인 글꼴 — CDN 글꼴(함초롬바탕 등)을 미리 받아 두고, 도구 메뉴에 '모두 받기'.
   installIosFontOffline();
   // [#9804 후속] 내 글꼴(눈누 기본 글꼴 + 사용자 글꼴 파일)과 한글 매크로(.msr).

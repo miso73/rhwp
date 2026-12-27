@@ -86,7 +86,7 @@ export function installIosFocusKeeper(host: KeeperHost): void {
     if (document.activeElement !== ed) return;
     const printable = e.key.length === 1 && !e.ctrlKey && !e.altKey;
     if (printable) {
-      // 한글 자모는 조합이 깨지므로 넣지 않는다(초점만 돌려 다음 키부터 입력된다).
+      // 한글 자모는 초점만 돌려 두면 뒤이어 앱의 한글 조합기가 넣는다(ios-hangul-typer.ts).
       if (/[ᄀ-ᇿ㄰-㆏가-힣]/.test(e.key)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
