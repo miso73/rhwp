@@ -387,6 +387,8 @@ export function installAppKeyboard(host: AppKeyboardHost, typer: HangulTyper): v
   for (const type of ['resize', 'orientationchange']) {
     window.addEventListener(type, () => { for (const ms of [0, 150, 500, 1000]) setTimeout(resized, ms); });
   }
+  // [fix59] 돌린 뒤 폭 맞춤을 다시 하면 글자 크기가 바뀌어 캐럿이 키보드 뒤로 갈 수 있다.
+  window.addEventListener('rhwp-refit', revealSoon);
   document.getElementById('scroll-container')?.addEventListener('pointerup', () => { setSelecting(false); setTimeout(reveal, 250); }, { passive: true });
   // iPad 키보드를 올리지 않는 동안의 진짜 키 입력은 모두 매직 키보드에서 온다.
   window.addEventListener('keydown', (e) => {

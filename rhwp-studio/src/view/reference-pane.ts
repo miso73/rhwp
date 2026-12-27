@@ -42,6 +42,8 @@ export interface ReferenceHost {
   insertText(text: string): void;
   /** 쪽 맞춤·폭 맞춤을 지금 창 크기로 다시 계산해 적용한다(좁은 창에서 넓어졌을 때). */
   applyFit?(mode: 'fitWidth' | 'fitPage'): void;
+  /** 화면을 돌려 폭 맞춤을 다시 한 뒤 — 캐럿이 키보드 뒤로 가지 않게 한다. */
+  onRefit?(caretWasVisible: boolean): void;
 }
 
 const WIDTH_KEY = 'rhwp-ref-pane-width';
@@ -165,6 +167,36 @@ function syncWindowFit(): void {
   }
   lastWinW = w;
 }
+/**
+ * [수정판 fix59] 「폭 맞춤」으로 쓰는 중에 편집 화면 폭이 바뀌면(돌리기·창 크기 바꾸기) 새 폭에 다시 맞춘다.
+ *
+ * 폭 맞춤은 누른 때의 배율만 남아, 세로(98%)에서 가로로 돌리면 98% 그대로여서 쪽 맞춤처럼 작게 보였다
+ * (실기기 2026-12-27 녹화). 세로로 돌릴 때는 위 좁은 창 처리가 돌리는 도중의 폭을 좁은 창으로 잘못 보고
+ * 원래 맞춤으로 되돌리면서 우연히 맞았다. 키보드는 높이만 바꾸므로 여기에 걸리지 않는다.
+ * 직접 정한 배율과 쪽 맞춤, 본문 맞춤(참고 창·좁은 창·쪽 윤곽 끔)은 건드리지 않는다.
+ */
+function installWidthRefit(): void {
+  const sc = document.getElementById('scroll-container');
+  if (!sc || !isTouchApp()) return; // iPad 와 갤럭시탭
+  let width = sc.clientWidth;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  new ResizeObserver(() => {
+    if (sc.clientWidth === 0 || Math.abs(sc.clientWidth - width) <= 2) return;
+    width = sc.clientWidth;
+    if (timer) clearTimeout(timer);
+    // 좁은 창 처리(180ms 뒤 판단, 60ms 뒤 되돌리기)가 끝난 다음에 본다.
+    timer = setTimeout(() => {
+      timer = null;
+      if (fitContext() || !host?.getBody() || host.getZoom()?.mode !== 'fitWidth') return;
+      const view = sc.getBoundingClientRect();
+      const caret = sc.querySelector('.caret')?.getBoundingClientRect();
+      const seen = !!caret && caret.height > 0 && caret.bottom > view.top && caret.top < view.bottom;
+      host.applyFit?.('fitWidth');
+      host.onRefit?.(seen);
+    }, 280);
+  }).observe(sc);
+}
+
 /** 쪽 윤곽을 켜고 끌 때 — 끄면 폭 맞춤을 본문 폭 맞춤으로, 켜면 쪽 폭 맞춤으로 돌린다. */
 function onOutlineChanged(visible: boolean): void {
   if (!host) return;
@@ -830,6 +862,7 @@ export function installReferencePane(h: ReferenceHost): void {
     const openItem = dropdown.querySelector('[data-cmd="file:open"]');
     dropdown.insertBefore(item, openItem?.nextSibling ?? null);
   }
+  installWidthRefit();
   let lastW = window.innerWidth;
   // 창 폭이 바뀌면(화면 나누기·창 크기 조절·회전) 좁은 창의 본문 맞춤을 맞추거나 푼다.
   let winTimer: ReturnType<typeof setTimeout> | null = null;

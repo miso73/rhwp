@@ -1458,6 +1458,12 @@ function setupZoomControls(): void {
     },
     setZoom: (zoom, mode = 'none') => { canvasView?.getViewportManager().setZoom(zoom, undefined, mode); },
     applyFit: (mode) => { dispatcher.dispatch(mode === 'fitPage' ? 'view:zoom-fit-page' : 'view:zoom-fit-width'); },
+    onRefit: (caretWasVisible) => {
+      const ih = inputHandler as any;
+      // 돌릴 때 iPad 키보드를 내리느라 초점이 없어도, 보이던 캐럿은 계속 보이게 한다.
+      if (ih && (caretWasVisible || document.activeElement === ih.textarea)) ih.updateCaret?.();
+      window.dispatchEvent(new Event('rhwp-refit'));
+    },
     insertText: (text) => {
       const ih = inputHandler as any;
       if (!ih || !text) return;
