@@ -70,6 +70,7 @@ import { loadPrintLayout, savePrintLayout, PRINT_LAYOUTS, type PrintLayout } fro
 import { isAndroidApp } from '@/core/app-platform';
 import { userSettings } from '@/core/user-settings';
 import { showToast } from '@/ui/toast';
+import { currentDriveDocument, detachDriveDocument, saveDriveDocument, type DriveDocument } from '@/drive/drive-save';
 import { addRecentDoc, clearRecentDocs, listRecentDocs, removeRecentDoc } from '@/recent/recent-store';
 import { openRecentEntry } from '@/recent/recent-open';
 import { isDesktopFormat } from '@/desktop/desktop-host';
@@ -255,6 +256,8 @@ function completeHandleSave(
   }).catch(() => undefined);
   services.refreshDocumentStatus();
   services.wasm.requiresPasswordForSave = passwordProtected;
+  // [fix60] 다른 이름으로 저장하면 그 파일이 지금 문서가 된다. 드라이브의 원래 파일에는 더 쓰지 않는다.
+  if (reason === 'save-as') detachDriveDocument();
   services.documentState.markClean(reason);
 }
 
@@ -394,6 +397,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
         }).catch(() => undefined);
         services.refreshDocumentStatus();
         services.wasm.requiresPasswordForSave = password !== null;
+        detachDriveDocument();
         services.documentState.markClean('save-as');
       },
       showExportContentLoss,
@@ -633,6 +637,7 @@ function showSavePanel(services: CommandServices, mode: 'save' | 'save-as'): Pro
                 .catch(() => undefined);
               services.refreshDocumentStatus();
               services.wasm.requiresPasswordForSave = protectedFile;
+              if (mode === 'save-as') detachDriveDocument();
               services.documentState.markClean(mode);
             },
             showExportContentLoss,
@@ -750,7 +755,76 @@ function showSavePanel(services: CommandServices, mode: 'save' | 'save-as'): Pro
 
 
 
+let driveSaving = false;
+
+/** [fix60] 드라이브에서 연 문서를 원래 파일에 저장한다. */
+async function saveToDrive(services: CommandServices, doc: DriveDocument): Promise<SaveCurrentDocumentResult> {
+  if (driveSaving) {
+    showToast({ message: '드라이브에 저장하는 중입니다. 잠시만 기다려 주세요.', durationMs: 2500 });
+    return 'cancelled';
+  }
+  driveSaving = true;
+  const generation = doc.generation;
+  const message = document.getElementById('sb-message');
+  const before = message?.textContent ?? '';
+  let cipher: RecoveryCipher | null = null;
+  let protectedFile = false;
+  let contentLoss: ContentLossReport | null = null;
+  // 올리는 동안 고친 글은 아직 저장되지 않은 것이다.
+  let edited = false;
+  const watch = ['document-mutated', 'document-changed'].map((name) => services.eventBus.on(name, () => { edited = true; }));
+  try {
+    const result = await saveDriveDocument(doc, async () => {
+      flushDeferredPaginationBeforeExplicitOutput(services, 'save-drive');
+      const target = resolveSaveTarget(services.wasm.getSourceFormat(), doc.name, null);
+      let password: string | null = null;
+      protectedFile = services.wasm.requiresPasswordForSave;
+      if (protectedFile) {
+        password = await showHwpSavePasswordDialog(doc.name);
+        if (password === null) return null;
+      }
+      if (cipher !== services.wasm.recoveryCipher) cipher?.dispose();
+      cipher = password !== null ? await RecoveryCipher.create(password) : null;
+      if (services.wasm.documentGeneration !== generation) throw new Error('DOCUMENT_CHANGED_DURING_SAVE');
+      const payload = createSavePayload(services, target.format, password ?? undefined);
+      password = '';
+      contentLoss = payload.contentLoss;
+      edited = false;
+      return payload.blob;
+    }, (text) => { if (message) message.textContent = text || before; });
+    if (message) message.textContent = before;
+    if (services.wasm.documentGeneration !== generation) return 'failed';
+    if (result.kind === 'cancelled') return 'cancelled';
+    if (result.kind === 'device') {
+      const saved = await showSavePanel(services, 'save');
+      if (saved === 'saved') {
+        services.wasm.fileName = doc.name;
+        services.refreshDocumentStatus();
+        showToast({ message: '기기에 저장했습니다. 드라이브의 파일은 아직 고쳐지지 않았습니다.', durationMs: 6000 });
+      }
+      return saved;
+    }
+    publishSaveProtection(services, protectedFile, cipher, generation);
+    services.wasm.requiresPasswordForSave = protectedFile;
+    if (!edited) services.documentState.markClean('save');
+    services.refreshDocumentStatus();
+    showToast({ message: `구글 드라이브에 저장했습니다.\n${doc.name}`, durationMs: 2500 });
+    if (contentLoss) showExportContentLoss(contentLoss);
+    return edited ? 'cancelled' : 'saved';
+  } catch (error) {
+    if (message) message.textContent = before;
+    reportSaveError('file:save-drive', error);
+    return 'failed';
+  } finally {
+    for (const off of watch) (off as unknown as (() => void) | undefined)?.();
+    if (services.wasm.recoveryCipher !== cipher) (cipher as RecoveryCipher | null)?.dispose();
+    driveSaving = false;
+  }
+}
+
 export async function saveCurrentDocument(services: CommandServices): Promise<SaveCurrentDocumentResult> {
+  const driveDocument = currentDriveDocument(services.wasm.documentGeneration);
+  if (driveDocument) return saveToDrive(services, driveDocument);
   // iPad 수정판: 덮어쓸 파일 핸들이 없으면(아이패드는 항상) 저장 창에서 형식·이름을 고르고
   // 파일 앱에 저장한다. 데스크톱에서 이미 연 파일을 Ctrl+S 하면 예전처럼 바로 덮어쓴다.
   if (useSavePanel(services)) return showSavePanel(services, 'save');
