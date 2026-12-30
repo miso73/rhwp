@@ -8,8 +8,6 @@ import { installIosTouchBridge } from '@/engine/ios-touch-bridge';
 import { installIosFocusKeeper } from '@/engine/ios-focus-keeper';
 import { installIosCursorPad } from '@/view/ios-cursor-pad';
 import { installIosFontOffline } from '@/view/ios-font-offline';
-import { installDriveOpen } from '@/drive/drive-open-dialog';
-import { attachDriveDocument } from '@/drive/drive-save';
 import { installUserFonts, pickFontFiles, describeUserFonts, getMissingUserFontNames } from '@/view/user-fonts';
 import { installMacros } from '@/macro/macro-ui';
 import { installIosClipboardKeys } from '@/engine/ios-clipboard-keys';
@@ -1375,26 +1373,6 @@ function setupZoomControls(): void {
   installHardwareHangul(appKeyboardHost, hangulTyper);
   // [#9804 후속] iPad 오프라인 글꼴 — CDN 글꼴(함초롬바탕 등)을 미리 받아 두고, 도구 메뉴에 '모두 받기'.
   installIosFontOffline();
-  // [fix60] 구글 드라이브의 한글 문서를 바로 연다.
-  installDriveOpen(async (picked, source, state) => {
-    const file = await normalizePickedDocument(picked);
-    if (!isSupportedDocumentFileName(file.name, wasm.hasPdfImportCapability())) {
-      alert(unsupportedDocumentMessage(file.name, wasm.hasPdfImportCapability()));
-      return;
-    }
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const requestId = `drive-${Date.now()}`;
-    const off = eventBus.on('open-document-bytes:done', (payload) => {
-      const r = payload as { requestId?: string; ok?: boolean };
-      if (r.requestId !== requestId) return;
-      (off as unknown as (() => void) | undefined)?.();
-      if (!r.ok) return;
-      attachDriveDocument({ id: source.id, name: file.name, state, generation: wasm.documentGeneration });
-      showMacroToast({ message: '구글 드라이브의 문서입니다. 저장하면 드라이브의 원래 파일에 저장됩니다.', durationMs: 4000 });
-    });
-    // 드라이브 문서는 기기에 사본을 남기지 않는다(최근 문서에 넣지 않음).
-    eventBus.emit('open-document-bytes', { bytes, fileName: file.name, fileHandle: null, requestId, skipRecent: true, skipUnsavedGuard: true });
-  }, () => canReplaceCurrentDocument());
   // [#9804 후속] 내 글꼴(눈누 기본 글꼴 + 사용자 글꼴 파일)과 한글 매크로(.msr).
   const refreshForUserFonts = () => {
     eventBus.emit('local-fonts-changed', { source: 'user-fonts' });
@@ -2571,7 +2549,6 @@ eventBus.on('open-document-bytes', async (payload) => {
     fileName: string;
     fileHandle: typeof wasm.currentFileHandle;
     skipUnsavedGuard?: boolean;
-    skipRecent?: boolean;
     /** 문서 비교 등: 로드 완료를 기다리는 쪽과 짝을 맞출 때만 전달 */
     requestId?: string;
   };
@@ -2584,7 +2561,7 @@ eventBus.on('open-document-bytes', async (payload) => {
       notifyDone(false, '문서 열기가 취소되었습니다.');
       return;
     }
-    await loadBytes(data.bytes, data.fileName, data.fileHandle, undefined, { skipRecent: data.skipRecent });
+    await loadBytes(data.bytes, data.fileName, data.fileHandle);
     refitEditorBody();
     notifyDone(true);
   } catch (error) {
